@@ -193,7 +193,10 @@ sut "systemctl reboot" 2>/dev/null
 check "Testserver wieder erreichbar" wait_sut
 check "rpool/hv entsperrt (Tang)" sut "timeout 120 sh -c 'until test \$(zfs get -H -o value keystatus rpool/hv) = available; do sleep 3; done'"
 check "Alle Container healthy (≤ 15 min)" reboot_healthy "$t0"
+# Testaufbau übersteht den Neustart nicht: Namespaces, Test-SMTP, Soll-Records in Knot
 sut "bash /root/e2e/checks.sh netze >/dev/null 2>&1; bash /root/e2e/checks.sh smtp >/dev/null 2>&1"
+mail_loc dns-publish "$domain" >/dev/null 2>&1
+sut "havora-mail dns --check >/dev/null 2>&1"
 check "apply -n nach Neustart leer" idempotent
 check "Anmeldung per SSO nach Neustart, Suche findet beide Dokumente" sh -c "ssh $ssh_opts root@$ip 'cd /; ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py search e2e-anna Bananenkiste && ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py search e2e-anna Kirschkuchen'"
 check "Eingangsordner nach Neustart" dms_loc consume Apfelstrudel
