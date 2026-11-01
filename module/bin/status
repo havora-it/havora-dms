@@ -60,7 +60,9 @@ def login_page():
     """(ok, Text): Anmeldeseite nur mit SSO."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(f"{URL}/accounts/login/", timeout=10) as response:
+        # Django nimmt nur PAPERLESS_ALLOWED_HOSTS und localhost an
+        request = urllib.request.Request(f"{URL}/accounts/login/", headers={"Host": "localhost"})
+        with opener.open(request, timeout=10) as response:
             body = response.read(200000).decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return False, f"{URL}/accounts/login/: HTTP {e.code}"

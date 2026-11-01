@@ -68,9 +68,10 @@ def fail(text):
 def paperless(*args, data=None, timeout=600):
     """Befehl im Container havora-dms-paperless (als hv-dms)."""
     uid = subprocess.run(["id", "-u", "hv-dms"], capture_output=True, text=True, check=True).stdout.strip()
-    cmd = ["runuser", "-u", "hv-dms", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "podman", "exec", "-i",
+    cmd = ["runuser", "-u", "hv-dms", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+           f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", "podman", "exec", "-i",
            "-w", "/usr/src/paperless/src", "havora-dms-paperless", *args]
-    return subprocess.run(cmd, input=data, capture_output=True, timeout=timeout)
+    return subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, cwd="/")
 
 
 def make_pdf(word):

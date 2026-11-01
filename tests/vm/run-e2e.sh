@@ -66,7 +66,7 @@ idempotent() { sut "havora apply -n | grep -qx 'Keine Änderungen.'"; }
 now() { sut "date +%s"; }
 status_ok() { fc status "'Havora Wiederherstellung'" "$@"; }
 memory() { fc memory "'$1'"; }
-as_dms="runuser -u hv-dms -- env XDG_RUNTIME_DIR=/run/user/\$(id -u hv-dms)"
+as_dms="runuser -u hv-dms -- env XDG_RUNTIME_DIR=/run/user/\$(id -u hv-dms) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u hv-dms)/bus"
 reboot_healthy() {
 	start=$1
 	for _ in $(seq 180); do
@@ -111,7 +111,7 @@ fi
 echo "== Einrichtung in einem apply"
 check "havora validate (ohne FEHLER)" sh -c "ssh $ssh_opts root@$ip 'havora validate' 2>&1 | tee /dev/stderr | grep -q '^OK'"
 ssh $ssh_opts "root@$ip" "havora validate" 2>&1 | grep -E '^(WARNUNG|HINWEIS)' | sed 's/^/       validate: /'
-check "havora apply -n: paperless.env ohne Inhalt, Quadlets, Valkey" sut "havora apply -n >/tmp/plan.txt; grep -q 'paperless.env: neu, 0600 hv-dms (enthält Secrets' /tmp/plan.txt && grep -q 'havora-dms-paperless.container' /tmp/plan.txt && grep -q 'havora-db-valkey.container' /tmp/plan.txt && ! grep -q 'PAPERLESS_DBPASS=' /tmp/plan.txt"
+[ -z "${SKIP_SETUP:-}" ] && check "havora apply -n: paperless.env ohne Inhalt, Quadlets, Valkey" sut "havora apply -n >/tmp/plan.txt; grep -q 'paperless.env: neu, 0600 hv-dms (enthält Secrets' /tmp/plan.txt && grep -q 'havora-dms-paperless.container' /tmp/plan.txt && grep -q 'havora-db-valkey.container' /tmp/plan.txt && ! grep -q 'PAPERLESS_DBPASS=' /tmp/plan.txt"
 t0=$(date +%s)
 check "havora apply (ein Lauf)" sut_long "havora apply >/root/apply.txt 2>&1; rc=\$?; grep -v '^  ' /root/apply.txt | tail -8; test \$rc = 0"
 echo "MESSUNG Dauer des ersten apply (mit Image-Download Paperless ~2,5 GB): $(($(date +%s) - t0)) s" >>"$out-messung.txt"
@@ -127,7 +127,7 @@ sut "havora-mail dns --check >/dev/null 2>&1; systemctl start havora-mail-addres
 echo "== Dokumentenarchiv: Aufbau"
 check "Datasets dms/data, dms/media (1M), dms/consume, db/valkey; Eigentümer hv-dms" sut "zfs get -H -o value recordsize rpool/hv/dms/media | grep -qx 1M && zfs list rpool/hv/dms/data rpool/hv/dms/consume rpool/hv/db/valkey >/dev/null && test \$(stat -c %U /srv/hv/dms/media/documents) = hv-dms"
 check "Umgebung 0600 hv-dms; Port 8010 nur auf 127.0.0.1, von außen zu" sut "test \"\$(stat -c '%a %U' /srv/hv/dms/paperless.env)\" = '600 hv-dms' && ss -Htln | awk '{print \$4}' | grep -E ':8010\$' | tr '\\n' ' ' | grep -qx '127.0.0.1:8010 ' && ! ip netns exec extern timeout 3 bash -c '</dev/tcp/192.0.2.1/8010'"
-as_db="runuser -u hv-db -- env XDG_RUNTIME_DIR=/run/user/\$(id -u hv-db)"
+as_db="runuser -u hv-db -- env XDG_RUNTIME_DIR=/run/user/\$(id -u hv-db) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u hv-db)/bus"
 vk="$as_db podman exec havora-db-valkey env -u REDISCLI_AUTH valkey-cli -h 127.0.0.1 --user dms --pass \"\$(cat /var/lib/havora/secrets/valkey_dms)\" --no-auth-warning"
 check "Valkey: Nutzer dms nur mit Präfix dms:, ohne FLUSHALL; Port 6379 nur lokal" sut "$vk get fremd:x | grep -q NOPERM && $vk flushall | grep -q NOPERM && ss -Htln | awk '{print \$4}' | grep -E ':6379\$' | tr '\\n' ' ' | grep -qx '127.0.0.1:6379 '"
 check "Paperless: Broker im Valkey mit Präfix (Schlüssel dms:*)" sut "$vk --scan --pattern 'dms:*' | grep -q '^dms:'"

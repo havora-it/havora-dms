@@ -164,10 +164,13 @@ def podman_exec(args, data):
         env = None
     else:
         uid = pwd.getpwnam(USER).pw_uid
-        cmd = ["runuser", "-u", USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "podman", "exec", "-i",
+        # Ohne den Session-Bus fällt Podman auf cgroupfs zurück, und exec
+        # scheitert an den Rechten der cgroup des Dienste-Managers
+        cmd = ["runuser", "-u", USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+               f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", "podman", "exec", "-i",
                "-w", "/usr/src/paperless/src", CONTAINER, *args]
         env = None
-    return run(cmd, input=json.dumps(data), env=env, timeout=600)
+    return run(cmd, input=json.dumps(data), env=env, timeout=600, cwd="/")
 
 
 def paperless_setup(conf, password):
