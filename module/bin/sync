@@ -178,7 +178,8 @@ def paperless_setup(conf, password):
     spec = {"user_groups": conf["user_groups"], "admin_group": conf["admin_group"], "mailbox": None}
     if box:
         spec["mailbox"] = {"address": box["address"], "imap_host": box["imap_host"],
-                           "imap_port": box["imap_port"], "password": password, "keyword": box["keyword"]}
+                           "imap_port": box["imap_port"], "password": password, "keyword": box["keyword"],
+                           "junk_folder": box.get("junk_folder")}
     result = podman_exec(["python3", "manage.py", "shell", "-v", "0", "-c",
                           f"exec(open({SETUP!r}).read())"], spec)
     lines = [line for line in result.stdout.splitlines() if line.strip()]

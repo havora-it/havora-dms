@@ -250,7 +250,8 @@ def test_sync_json():
     assert data == {"user_groups": ["havora-dms-users"], "admin_group": "havora-dms-admins",
                     "url": "https://dms.muster.de",
                     "mailbox": {"address": "belege@muster.de", "account": "havora-belege",
-                                "imap_host": "mail.muster.de", "imap_port": 4993, "keyword": "havora-dms"}}
+                                "imap_host": "mail.muster.de", "imap_port": 4993, "keyword": "havora-dms",
+                                "junk_folder": "Junk Mail"}}
     assert json.loads(render("sync.json.j2", cfg=config(mail=False)))["mailbox"] is None
     off = config({"mail_import": {"enabled": False}})
     assert json.loads(render("sync.json.j2", cfg=off))["mailbox"] is None
@@ -403,6 +404,7 @@ def test_sync_creates_and_reuses(fakes):
     assert "mail device-password belege@muster.de --name Dokumentenarchiv (Belegabruf)" in log
     spec = json.loads((tmp / "spec.json").read_text())
     assert spec["mailbox"]["password"].startswith("geraet-") and spec["mailbox"]["imap_port"] == 4993
+    assert spec["mailbox"]["junk_folder"] == "Junk Mail"
     assert spec["user_groups"] == ["havora-dms-users"] and spec["admin_group"] == "havora-dms-admins"
     stored = json.loads((home / ".sync/mailbox.json").read_text())
     assert stored["password"] == spec["mailbox"]["password"]

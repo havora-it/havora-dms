@@ -9,7 +9,8 @@
       "account": "havora-" ~ dms.mail_import.address,
       "imap_host": hostname('mail'),
       "imap_port": 4993,
-      "keyword": "havora-dms"} -%}
+      "keyword": "havora-dms",
+      "junk_folder": "Junk Mail"} -%}
 {%- endif -%}
 {{ {"user_groups": dms.access.user_groups,
     "admin_group": dms.access.admin_group,

@@ -9,7 +9,7 @@ JSON mit dem Ergebnis.
 
 Eingabe:
   {"user_groups": [...], "admin_group": "...",
-   "mailbox": null | {"address", "imap_host", "imap_port", "password", "keyword"}}
+   "mailbox": null | {"address", "imap_host", "imap_port", "password", "keyword", "junk_folder"}}
 
 Rechte der Nutzergruppen: ansehen, hochladen, Metadaten bearbeiten, Notizen,
 gespeicherte Ansichten und Freigaben, aber keine Dokumente, Tags,
@@ -22,6 +22,7 @@ import sys
 
 from django.contrib.auth.models import Group, Permission
 from django.db import transaction
+from documents.models import Tag
 from paperless_mail.models import MailAccount, MailRule
 
 # Rechte (app_label, codename) der Nutzergruppen
@@ -41,6 +42,8 @@ USER_PERMISSIONS = (
 
 ACCOUNT_NAME = "Belegpostfach (Havora)"
 RULE_NAME = "Belegpostfach: Anhänge übernehmen"
+RULE_SPAM_NAME = "Belegpostfach: Anhänge aus dem Spamordner (zur Prüfung)"
+SPAM_TAG = "Spamverdacht"
 
 
 def permissions(pairs):
@@ -77,27 +80,44 @@ def ensure_mailbox(box):
                 setattr(account, k, wanted[k])
             account.save()
             changes.append("Mailkonto angepasst (" + ", ".join(sorted(differ)) + ")")
-    rule_wanted = {"folder": "INBOX", "maximum_age": 30,
-                   "consumption_scope": MailRule.ConsumptionScope.ATTACHMENTS_ONLY,
-                   "attachment_type": MailRule.AttachmentProcessing.ATTACHMENTS_ONLY,
-                   # Mail bleibt im Postfach (Nachweis des Eingangs), nur mit
-                   # einem IMAP-Schlüsselwort markiert, damit sie nicht
-                   # zweimal übernommen wird
-                   "action": MailRule.MailAction.TAG, "action_parameter": box["keyword"],
-                   "assign_title_from": MailRule.TitleSource.FROM_FILENAME,
-                   "assign_correspondent_from": MailRule.CorrespondentSource.FROM_NOTHING,
-                   "enabled": True}
-    rule = MailRule.objects.filter(account=account, name=RULE_NAME).first()
-    if rule is None:
-        MailRule.objects.create(account=account, name=RULE_NAME, order=0, **rule_wanted)
-        changes.append("Regel neu")
-    else:
-        differ = [k for k, v in rule_wanted.items() if getattr(rule, k) != v]
-        if differ:
-            for k in differ:
-                setattr(rule, k, rule_wanted[k])
-            rule.save()
-            changes.append("Regel angepasst (" + ", ".join(sorted(differ)) + ")")
+    # Posteingang und Spamordner: Belege sollen nicht im Spamfilter
+    # verloren gehen; was aus dem Spamordner kommt, trägt den Tag
+    # „Spamverdacht“ zur Prüfung
+    spam_tag = None
+    if box.get("junk_folder"):
+        spam_tag, created = Tag.objects.get_or_create(name=SPAM_TAG,
+                                                      defaults={"matching_algorithm": Tag.MATCH_NONE,
+                                                                "color": "#e31a1c"})
+        if created:
+            changes.append(f"Tag {SPAM_TAG} neu")
+    rules = [(RULE_NAME, "INBOX", 0, None)]
+    if box.get("junk_folder"):
+        rules.append((RULE_SPAM_NAME, box["junk_folder"], 1, spam_tag))
+    for name, folder, order, tag in rules:
+        rule_wanted = {"folder": folder, "maximum_age": 30, "order": order,
+                       "consumption_scope": MailRule.ConsumptionScope.ATTACHMENTS_ONLY,
+                       "attachment_type": MailRule.AttachmentProcessing.ATTACHMENTS_ONLY,
+                       # Mail bleibt im Postfach (Nachweis des Eingangs), nur
+                       # mit einem IMAP-Schlüsselwort markiert, damit sie
+                       # nicht zweimal übernommen wird
+                       "action": MailRule.MailAction.TAG, "action_parameter": box["keyword"],
+                       "assign_title_from": MailRule.TitleSource.FROM_FILENAME,
+                       "assign_correspondent_from": MailRule.CorrespondentSource.FROM_NOTHING,
+                       "enabled": True}
+        rule = MailRule.objects.filter(account=account, name=name).first()
+        if rule is None:
+            rule = MailRule.objects.create(account=account, name=name, **rule_wanted)
+            changes.append(f"Regel {folder} neu")
+        else:
+            differ = [k for k, v in rule_wanted.items() if getattr(rule, k) != v]
+            if differ:
+                for k in differ:
+                    setattr(rule, k, rule_wanted[k])
+                rule.save()
+                changes.append(f"Regel {folder} angepasst (" + ", ".join(sorted(differ)) + ")")
+        if tag is not None and set(rule.assign_tags.all()) != {tag}:
+            rule.assign_tags.set([tag])
+            changes.append(f"Regel {folder}: Tag {SPAM_TAG}")
     return changes or ["unverändert"]
 
 
