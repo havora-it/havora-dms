@@ -11,7 +11,7 @@ Rules-Requires-Root: no
 
 Package: havora-dms
 Architecture: all
-Depends: havora-core (>= 0.20.0), havora-host (>= 0.5.0), havora-db (>= 0.3.0), podman, python3, ${misc:Depends}
+Depends: havora-core (>= 0.21.0), havora-host (>= 0.5.0), havora-db (>= 0.3.0), podman, python3, ${misc:Depends}
 Description: Havora Workspace – Dokumentenarchiv (Paperless-ngx)
  Dokumentenarchiv auf Basis von Paperless-ngx für Belege, Rechnungen und
  Posteingang: Texterkennung (OCR), Tags, Volltextsuche. Rootless im

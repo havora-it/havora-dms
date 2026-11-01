@@ -39,7 +39,7 @@ oidc_clients:
 databases: [paperless]
 # Broker (Celery) und Cache im gemeinsamen Valkey, Präfix dms:. Celery
 # abonniert seinen Steuerkanal per PSUBSCRIBE, Valkey verlangt das Muster
-# im ACL wörtlich (havora-core >= 0.20.0)
+# im ACL wörtlich (havora-core >= 0.21.0)
 valkey:
   patterns: [/0.celery.pidbox]
 secrets:

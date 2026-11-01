@@ -19,7 +19,7 @@ Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `hav
 | Originale, Archiv-PDFs (PDF/A), Vorschauen | `<pool>/hv/dms/media` (recordsize 1M) |
 | Eingangsordner | `<pool>/hv/dms/consume` |
 | Datenbank `paperless` im gemeinsamen PostgreSQL | havora-db (`databases`) |
-| Broker und Cache (Celery) im gemeinsamen Valkey, Präfix `dms:` | havora-db ≥ 0.3.0 (`valkey`, havora-core ≥ 0.20.0) |
+| Broker und Cache (Celery) im gemeinsamen Valkey, Präfix `dms:` | havora-db ≥ 0.3.0 (`valkey`, havora-core ≥ 0.21.0) |
 | OIDC-Client `dms` bei Authelia, Zugang nur für die Gruppen aus `dms.access` | havora-identity (`oidc_clients`, `allowed_groups`) |
 | Umgebung mit Secrets (Datenbank, Valkey, SSO, SMTP) | `/srv/hv/dms/paperless.env` (0600 `hv-dms`) |
 | Adresse `dms.<domain>`, `/admin` (Django) nur intern | `/etc/havora/proxy.d/dms.caddy` |
