@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "dms_ad_group": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\"\\[\\]:;|=+*?<>/\\\\,#\\t\\n\\r]+$",
+      "description": "Name einer AD-Gruppe (sAMAccountName)"
+    }
+  },
+  "properties": {
+    "dms": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Dokumentenarchiv havora-dms auf Basis von Paperless-ngx unter dms.<domain.primary> (übersteuerbar mit domain.hostnames.dms): Belege, Rechnungen und Posteingang mit OCR, Tags und Volltextsuche. Anmeldung nur per SSO über Authelia (2FA Pflicht); Konten entstehen bei der ersten Anmeldung. Eingänge: Eingangsordner /srv/hv/dms/consume und mit havora-mail das Postfach belege@<domain>.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\n\\r]+$",
+          "default": "Dokumentenarchiv",
+          "description": "Name in der Oberfläche (PAPERLESS_APP_TITLE); der Hinweis auf Paperless-ngx mit Version bleibt sichtbar"
+        },
+        "access": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "properties": {
+            "user_groups": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"$ref": "#/$defs/dms_ad_group"},
+              "default": ["havora-dms-users"],
+              "description": "Mitglieder (auch verschachtelt) dürfen sich anmelden: Dokumente ansehen, hochladen und Metadaten bearbeiten, aber nicht löschen. Authelia weist alle anderen ab. Fehlende Gruppen legt der Abgleich im AD an (leer)"
+            },
+            "admin_group": {
+              "allOf": [{"$ref": "#/$defs/dms_ad_group"}],
+              "default": "havora-dms-admins",
+              "description": "Mitglieder sind Superuser in Paperless (alle Rechte, auch Löschen, Einstellungen, Mailkonten); bei jeder Anmeldung nach dem AD gesetzt"
+            }
+          }
+        },
+        "ocr": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "properties": {
+            "languages": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {"enum": ["deu", "eng", "fra", "ita", "spa"]},
+              "default": ["deu", "eng"],
+              "description": "Sprachen der Texterkennung (Tesseract, im Image enthalten); die erste ist die Hauptsprache"
+            }
+          }
+        },
+        "mail_import": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "Mit havora-mail: Dienstpostfach anlegen und Anhänge daraus übernehmen (IMAP, alle 10 min). Ohne havora-mail ohne Wirkung"
+            },
+            "address": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "default": "belege",
+              "description": "Lokaler Teil der Adresse des Dienstpostfachs (<address>@<domain.primary>); das AD-Konto heißt havora-<address>"
+            }
+          }
+        },
+        "office": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Office-Dokumente (docx, xlsx, odt …) und Mails (eml) annehmen und als PDF archivieren: Apache Tika und Gotenberg als zusätzliche Container, zusammen etwa 1 GB RAM"
+            }
+          }
+        },
+        "workers": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "properties": {
+            "tasks": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4,
+              "default": 1,
+              "description": "Gleichzeitig verarbeitete Dokumente (PAPERLESS_TASK_WORKERS); jeder braucht bei der OCR mehrere hundert MB"
+            },
+            "threads": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8,
+              "default": 2,
+              "description": "Threads der Texterkennung je Dokument (PAPERLESS_THREADS_PER_WORKER)"
+            }
+          }
+        },
+        "trash_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650,
+          "default": 30,
+          "description": "Tage, die gelöschte Dokumente im Papierkorb bleiben, bevor Paperless sie endgültig löscht (danach nur noch in Snapshots und im Backup)"
+        }
+      }
+    }
+  }
+}

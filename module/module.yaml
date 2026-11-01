@@ -1,0 +1,106 @@
+# Dokumentenarchiv (Paket havora-dms) auf Basis von Paperless-ngx (ADR
+# 0029): Belege, Rechnungen und Posteingang mit OCR, Tags und Volltextsuche.
+# Rootless im Container havora-dms-paperless des Dienstnutzers hv-dms,
+# öffentlich unter dms.<domain> über havora-proxy. Anmeldung nur per SSO
+# (OIDC über Authelia aus havora-identity, 2FA Pflicht, nur Mitglieder der
+# AD-Gruppen aus dms.access). Datenbank im gemeinsamen PostgreSQL, Broker im
+# gemeinsamen Valkey (havora-db). Eingänge: Eingangsordner und, mit
+# havora-mail, das Postfach belege@<domain> (Abruf per IMAP).
+name: dms
+package: havora-dms
+# Zusatzmodul: havora module enable dms
+tier: optional
+user: hv-dms
+datasets:
+  # Home: Umgebung, Podman-Speicher (Image ~2,5 GB), Export
+  - name: dms
+  # Daten von Paperless (Suchindex, Klassifikator, Logs); kleine Dateien
+  - name: dms/data
+  # Originale, Archiv-PDFs (PDF/A) und Vorschauen: ganze Dateien, einmal
+  # geschrieben, oft gelesen
+  - name: dms/media
+    properties: {recordsize: 1M}
+  # Eingangsordner: Dateien hier landen in Paperless und werden danach
+  # gelöscht (Original liegt dann unter media)
+  - name: dms/consume
+# identity: Authelia (SSO), AD-Gruppen, Dienstpostfach; proxy:
+# dms.<domain>; db: PostgreSQL und Valkey
+requires: [host, identity, proxy, db]
+hostnames: [dms]
+oidc_clients:
+  # Secret oidc_dms; Callback von django-allauth (Anbieter-ID authelia)
+  - id: dms
+    name: Dokumentenarchiv
+    redirect_uris: ["https://{{ hostname('dms') }}/accounts/oidc/authelia/login/callback/"]
+    scopes: [openid, profile, email, groups]
+    # Nur Mitglieder dieser AD-Gruppen (auch verschachtelt); alle anderen
+    # weist Authelia ab, Paperless sieht sie nie
+    allowed_groups: "config.dms.access.user_groups + [config.dms.access.admin_group]"
+databases: [paperless]
+# Broker (Celery) und Cache im gemeinsamen Valkey, Präfix dms:. Celery
+# abonniert seinen Steuerkanal per PSUBSCRIBE, Valkey verlangt das Muster
+# im ACL wörtlich (havora-core >= 0.20.0)
+valkey:
+  patterns: [/0.celery.pidbox]
+secrets:
+  # SECRET_KEY von Django (Sitzungen, signierte Werte)
+  - {name: dms_secret_key, type: token}
+healthchecks: [havora-dms-paperless, havora-dms-tika, havora-dms-gotenberg]
+# Dienste in havora status: Dokumentenarchiv (Container, Anmeldung per SSO,
+# Abgleich), Dokumentenarchiv Eingang (Eingangsordner, Postfach)
+status_checks:
+  - run: bin/status
+# Mail (Benachrichtigungen aus Workflows, Teilen per Mail): ohne havora-mail
+# über smtp, sonst über Stalwart (Konto havora-smtp-dms)
+smtp:
+  name: Dokumentenarchiv
+notices:
+  - when: "config.dms.mail_import.enabled and config.mail is not defined"
+    level: info
+    path: dms/mail_import
+    message: >-
+      Belegabruf per Mail braucht havora-mail (Postfach belege@ auf diesem
+      Server); ohne havora-mail nur der Eingangsordner. Ein fremdes
+      Postfach trägt der Admin in Paperless selbst ein
+  - when: "config.dms.office.enabled"
+    level: info
+    path: dms/office
+    message: >-
+      Office-Dokumente und Mails als PDF (Tika und Gotenberg): etwa 1 GB
+      RAM zusätzlich
+files:
+  # Einstellungen und Secrets (Datenbank, Valkey, SSO, SMTP) als Umgebung;
+  # Podman liest sie nur beim Start
+  - template: paperless.env.j2
+    dest: "{{ home }}/paperless.env"
+    mode: "0600"
+    owner: hv-dms
+    reload: [havora-dms-paperless.service]
+    restart: true
+  # Adresse bei havora-proxy; Django-Admin /admin nur intern
+  - template: proxy.caddy.j2
+    dest: /etc/havora/proxy.d/dms.caddy
+    check: [/usr/sbin/havora-proxy, check]
+    reload: [havora-proxy-reload.service]
+  # Abgleich (bin/sync, havora-dms-sync.timer, root): AD-Gruppen,
+  # Dienstpostfach mit Geräte-Passwort, Gruppen und Mailkonto in Paperless.
+  # Ohne Secrets; Neustart des Timers stößt ihn nach 1 min an
+  - template: sync.json.j2
+    dest: /etc/havora/dms-sync.json
+    reload: [havora-dms-sync.timer]
+    restart: true
+  # Fehlgeschlagene Anmeldungen (API mit Passwort) aus dem Journal für den
+  # Parser andreasbrett/paperless-ngx-logs (crowdsec/hub.txt)
+  - template: acquis.yaml.j2
+    dest: /etc/crowdsec/acquis.d/havora-dms.yaml
+    when: "config.crowdsec is defined"
+    check: [crowdsec, -c, /etc/crowdsec/config.yaml, -t, -error]
+    reload: [havora-crowdsec-sync.service, crowdsec.service]
+quadlets:
+  - file: havora-dms-paperless.container
+  - file: havora-dms-tika.container
+    when: "config.dms.office.enabled"
+  - file: havora-dms-gotenberg.container
+    when: "config.dms.office.enabled"
+enable:
+  - havora-dms-sync.timer

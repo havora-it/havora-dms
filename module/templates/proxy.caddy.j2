@@ -1,0 +1,17 @@
+{%- set internal = [config.access.wireguard.address | network] + config.access.internal_networks + ["127.0.0.0/8", "::1"] -%}
+# Von havora verwaltet (Modul dms) – nicht von Hand ändern.
+# Dokumentenarchiv öffentlich (Anmeldung über Authelia); die Verwaltung von
+# Django (/admin) nur über WireGuard, access.internal_networks und vom
+# Server selbst (wie havora-internal).
+{{ hostname('dms') }} {
+	import havora-public
+	@dms_admin path /admin /admin/*
+	handle @dms_admin {
+		@dms_external not remote_ip {{ internal | join(" ") }}
+		error @dms_external "nur intern erreichbar" 403
+		reverse_proxy 127.0.0.1:8010
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8010
+	}
+}

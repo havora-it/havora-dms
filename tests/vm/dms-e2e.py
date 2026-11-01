@@ -1,0 +1,373 @@
+#!/usr/bin/python3
+"""E2E-Prüfungen für havora-dms auf dem Testserver (als root).
+
+Spricht das Dokumentenarchiv und Authelia über havora-proxy (HTTPS) an wie
+ein Browser: DMS_ADDR ist die Adresse, mit der verbunden wird (192.0.2.1
+aus dem Namespace "extern", 127.0.0.1 vom Server selbst), Name und SNI
+bleiben dms.<domain> bzw. sso.<domain>. TOTP-Secrets und AD-Passwörter in
+/root/identity-e2e.json (identity-e2e.py aus freehold-identity).
+
+Aufruf: dms-e2e.py <schritt> [optionen], Schritte siehe main().
+Ausgaben ohne Passwörter und Tokens. Messwerte als Zeilen „MESSUNG …“.
+"""
+import email.message
+import email.utils
+import http.client
+import importlib.util
+import json
+import os
+import re
+import secrets
+import smtplib
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+ROOT_PEM = "/root/e2e-acme-root.pem"
+ADDR = os.environ.get("DMS_ADDR", "192.0.2.1")
+CONSUME = Path("/srv/hv/dms/consume")
+
+spec = importlib.util.spec_from_file_location("identity_e2e", "/root/identity-e2e.py")
+identity = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(identity)
+
+# Bild-PDF ohne Textebene: Nur die Texterkennung findet das Kennwort
+MKPDF = r'''
+import glob, io, sys
+from PIL import Image, ImageDraw, ImageFont
+import img2pdf
+word = sys.argv[1]
+img = Image.new("L", (2480, 3508), 255)
+font = ImageFont.truetype(sorted(glob.glob("/usr/share/fonts/**/*.ttf", recursive=True))[0], 72)
+d = ImageDraw.Draw(img)
+for i, text in enumerate(["Rechnung Nr. 4711", f"Kennwort {word}", "Gesamtbetrag 119,00 EUR"]):
+    d.text((200, 300 + i * 160), text, fill=0, font=font)
+buf = io.BytesIO()
+img.save(buf, format="PNG")
+sys.stdout.buffer.write(img2pdf.convert(buf.getvalue()))
+'''
+
+
+def domain():
+    return identity.domain()
+
+
+def host(name):
+    return f"{name}.{domain()}"
+
+
+def fail(text):
+    print(f"FEHLER {text}")
+    sys.exit(1)
+
+
+def paperless(*args, data=None, timeout=600):
+    """Befehl im Container havora-dms-paperless (als hv-dms)."""
+    uid = subprocess.run(["id", "-u", "hv-dms"], capture_output=True, text=True, check=True).stdout.strip()
+    cmd = ["runuser", "-u", "hv-dms", "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "podman", "exec", "-i",
+           "-w", "/usr/src/paperless/src", "havora-dms-paperless", *args]
+    return subprocess.run(cmd, input=data, capture_output=True, timeout=timeout)
+
+
+def make_pdf(word):
+    done = paperless("python3", "-", word, data=MKPDF.encode())
+    if done.returncode != 0 or not done.stdout.startswith(b"%PDF"):
+        fail(f"Test-PDF nicht erzeugt: {done.stderr.decode()[-300:]}")
+    return done.stdout
+
+
+class Connection(http.client.HTTPSConnection):
+    """HTTPS zu ADDR mit SNI und Zertifikatsprüfung für den Namen (Wurzel der Test-CA)."""
+
+    def connect(self):
+        sock = socket.create_connection((ADDR, 443), timeout=self.timeout)
+        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+
+
+class Browser:
+    """Cookies wie ein Browser (vereinfacht: je Name, für alle Adressen der Domain)."""
+
+    def __init__(self):
+        self.cookies = {}
+        self.context = ssl.create_default_context(cafile=ROOT_PEM)
+
+    def request(self, method, url, body=None, headers=None):
+        u = urllib.parse.urlsplit(url)
+        conn = Connection(u.hostname, 443, timeout=60, context=self.context)
+        h = {"Accept": "application/json, text/html", "User-Agent": "havora-e2e"}
+        if self.cookies:
+            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
+        if body is not None and not isinstance(body, (bytes, str)):
+            body = json.dumps(body)
+            h["Content-Type"] = "application/json"
+        h.update(headers or {})
+        conn.request(method, u.path + (("?" + u.query) if u.query else ""), body=body, headers=h)
+        response = conn.getresponse()
+        data = response.read()
+        for name, value in response.getheaders():
+            if name.lower() == "set-cookie":
+                key, _, rest = value.partition("=")
+                self.cookies[key] = rest.split(";", 1)[0]
+        return response.status, {k.lower(): v for k, v in response.getheaders()}, data
+
+    def json(self, method, url, body=None, expect=200, headers=None):
+        status, _, data = self.request(method, url, body, headers)
+        if status != expect:
+            fail(f"{method} {url.split('?')[0]}: HTTP {status} {data[:300]!r}")
+        return json.loads(data or b"{}")
+
+
+def authelia_login(browser, user):
+    """Passwort und TOTP an sso.<domain> (Code aus dem TOTP-Secret von identity-e2e.py)."""
+    sso = f"https://{host('sso')}"
+    password = identity.state()["users"][user]
+    answer = browser.json("POST", f"{sso}/api/firstfactor",
+                          {"username": user, "password": password, "keepMeLoggedIn": False})
+    if answer.get("status") != "OK":
+        fail(f"Authelia, erster Faktor: {answer}")
+    answer = browser.json("POST", f"{sso}/api/secondfactor/totp",
+                          {"token": identity.fresh_totp(identity.state()[f"totp_{user}"])})
+    if answer.get("status") != "OK":
+        fail(f"Authelia, TOTP: {answer}")
+
+
+def start_sso(browser):
+    """Anmeldeseite von Paperless: nur das Formular für Authelia; Absenden → Autorisierung."""
+    dms = f"https://{host('dms')}"
+    status, _, page = browser.request("GET", f"{dms}/accounts/login/?next=/")
+    page = page.decode("utf-8", "replace")
+    if status != 200:
+        fail(f"/accounts/login/: HTTP {status}")
+    if 'name="password"' in page:
+        fail("Anmeldeseite bietet Passwort-Anmeldung an")
+    action = re.search(r'<form id="social-login"[^>]*action="([^"]+)"', page)
+    token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page)
+    if not action or not token:
+        fail("Anmeldeseite ohne Formular für die Anmeldung über Authelia")
+    status, headers, data = browser.request(
+        "POST", dms + action.group(1).replace("&amp;", "&"),
+        urllib.parse.urlencode({"csrfmiddlewaretoken": token.group(1)}),
+        {"Content-Type": "application/x-www-form-urlencoded", "Origin": dms, "Referer": f"{dms}/accounts/login/"})
+    if status not in (302, 303) or not headers.get("location", "").startswith(f"https://{host('sso')}"):
+        fail(f"Absenden der Anmeldung: HTTP {status} {headers.get('location', '')[:120]} {data[:200]!r}")
+    return headers["location"]
+
+
+def follow_authelia(browser, location):
+    """Autorisierung bei Authelia bis zur Rückleitung an das Archiv; Zustimmung beim ersten Mal."""
+    sso = f"https://{host('sso')}"
+    for _ in range(6):
+        if not location.startswith(sso):
+            return location
+        u = urllib.parse.urlsplit(location)
+        if "/consent" in u.path:
+            flow = urllib.parse.parse_qs(u.query)["flow_id"][0]
+            browser.json("GET", f"{sso}/api/oidc/consent?flow_id={flow}")
+            answer = browser.json("POST", f"{sso}/api/oidc/consent",
+                                  {"flow_id": flow, "client_id": "dms", "consent": True, "pre_configure": True})
+            location = answer["data"]["redirect_uri"]
+            continue
+        status, headers, data = browser.request("GET", location)
+        if status not in (302, 303):
+            fail(f"Authelia {u.path}: HTTP {status} {data[:200]!r}")
+        location = headers["location"]
+        if location.startswith("/"):
+            location = sso + location
+    fail(f"keine Rückleitung von Authelia: {location[:200]}")
+
+
+def login(user):
+    """Anmeldung per SSO; Browser mit Sitzung von Paperless."""
+    browser = Browser()
+    location = start_sso(browser)
+    authelia_login(browser, user)
+    location = follow_authelia(browser, location)
+    if "error=" in location:
+        fail(f"Authelia lehnt ab: {location[:200]}")
+    dms = f"https://{host('dms')}"
+    for _ in range(4):
+        status, headers, data = browser.request("GET", location)
+        if status in (302, 303):
+            location = headers["location"]
+            if location.startswith("/"):
+                location = dms + location
+            continue
+        break
+    if status != 200:
+        fail(f"Rückleitung {urllib.parse.urlsplit(location).path}: HTTP {status} {data[:200]!r}")
+    return browser
+
+
+def api(browser, path, expect=200):
+    return browser.json("GET", f"https://{host('dms')}{path}", expect=expect,
+                        headers={"Accept": "application/json; version=9"})
+
+
+def step_sso(user, role="user"):
+    """Erste bzw. erneute Anmeldung per SSO mit TOTP; Konto, Gruppen, Superuser nach dem AD."""
+    t0 = time.time()
+    browser = login(user)
+    settings = api(browser, "/api/ui_settings/")
+    me = settings.get("user") or {}
+    if me.get("username") != user:
+        fail(f"angemeldet als {me.get('username')!r}, erwartet {user}")
+    superuser = bool(me.get("is_superuser"))
+    if superuser != (role == "admin"):
+        fail(f"{user}: Superuser {superuser}, erwartet Rolle {role}")
+    print(f"OK {user} per SSO angemeldet ({ADDR}), Superuser {superuser}, "
+          f"{time.time() - t0:.1f} s")
+    # Rechte der Nutzergruppe: Dokumente sehen ja
+    docs = api(browser, "/api/documents/?page_size=1")
+    print(f"OK {user} sieht {docs.get('count')} Dokument(e)")
+
+
+def step_denied(user):
+    """Nicht in den Gruppen: Authelia lehnt ab (access_denied), Paperless legt kein Konto an."""
+    browser = Browser()
+    location = start_sso(browser)
+    authelia_login(browser, user)
+    location = follow_authelia(browser, location)
+    if "error=access_denied" not in location:
+        fail(f"{user} nicht abgewiesen: {location[:200]}")
+    status, _, _ = browser.request("GET", location)
+    status_api, _, _ = browser.request("GET", f"https://{host('dms')}/api/ui_settings/")
+    if status_api not in (401, 403):
+        fail(f"nach der Ablehnung trotzdem Zugriff auf die API (HTTP {status_api})")
+    found = paperless("python3", "manage.py", "shell", "-v", "0", "-c",
+                      f"from django.contrib.auth.models import User; print(User.objects.filter(username={user!r}).exists())")
+    if found.stdout.decode().strip().splitlines()[-1:] != ["False"]:
+        fail(f"Konto {user} in Paperless angelegt")
+    print(f"OK {user} abgewiesen (access_denied von Authelia, Rückleitung HTTP {status}), kein Konto in Paperless")
+
+
+def step_password_login():
+    """Keine Anmeldung mit Passwort: Oberfläche und Token-API."""
+    browser = Browser()
+    dms = f"https://{host('dms')}"
+    status, _, page = browser.request("GET", f"{dms}/accounts/login/")
+    if 'name="password"' in page.decode("utf-8", "replace"):
+        fail("Passwortfeld auf der Anmeldeseite")
+    user = "e2e-anna"
+    status, _, data = browser.request("POST", f"{dms}/api/token/",
+                                      urllib.parse.urlencode({"username": user,
+                                                              "password": identity.state()["users"][user]}),
+                                      {"Content-Type": "application/x-www-form-urlencoded"})
+    if status == 200:
+        fail("Token mit AD-Passwort ausgestellt")
+    print(f"OK keine Passwort-Anmeldung (Anmeldeseite ohne Passwortfeld, /api/token/ HTTP {status})")
+
+
+def wait_document(word, timeout=420):
+    """Wartet, bis ein Dokument mit dem Wort im erkannten Text existiert; Sekunden."""
+    t0 = time.time()
+    code = ("from documents.models import Document; "
+            f"print(Document.objects.filter(content__icontains={word!r}).count())")
+    while time.time() - t0 < timeout:
+        done = paperless("python3", "manage.py", "shell", "-v", "0", "-c", code)
+        lines = done.stdout.decode().split()
+        if lines and lines[-1].isdigit() and int(lines[-1]) > 0:
+            return time.time() - t0
+        time.sleep(5)
+    fail(f"kein Dokument mit {word!r} nach {timeout} s")
+
+
+def step_consume(word):
+    """Bild-PDF in den Eingangsordner (wie ein Scanner); OCR erkennt das Kennwort."""
+    pdf = make_pdf(word)
+    target = CONSUME / f"scan-{word}.pdf"
+    tmp = CONSUME / f".scan-{word}.part"
+    tmp.write_bytes(pdf)
+    tmp.chmod(0o644)
+    tmp.rename(target)
+    seconds = wait_document(word)
+    if target.exists():
+        fail(f"{target} liegt noch im Eingangsordner")
+    print(f"OK PDF aus dem Eingangsordner übernommen, OCR-Text enthält {word!r}")
+    print(f"MESSUNG Eingangsordner bis durchsuchbar: {seconds:.0f} s")
+
+
+def step_search(user, word):
+    """Volltextsuche als angemeldeter Nutzer findet das Kennwort aus der OCR."""
+    browser = login(user)
+    for _ in range(24):
+        result = api(browser, f"/api/documents/?query={urllib.parse.quote(word)}")
+        if result.get("count", 0) > 0:
+            title = result["results"][0].get("title")
+            print(f"OK Volltextsuche nach {word!r} als {user}: {result['count']} Treffer ({title})")
+            return
+        time.sleep(5)
+    fail(f"Volltextsuche nach {word!r} ohne Treffer")
+
+
+def step_mail(word):
+    """Mail mit PDF-Anhang von außen (Port 25) an das Belegpostfach; Abruf übernimmt den Anhang."""
+    box = json.loads(Path("/etc/havora/dms-sync.json").read_text())["mailbox"]
+    if not box:
+        fail("kein Belegpostfach in /etc/havora/dms-sync.json")
+    m = email.message.EmailMessage()
+    m["From"] = "lieferant@e2e-extern.example.net"
+    m["To"] = box["address"]
+    m["Subject"] = f"Rechnung {word}"
+    m["Message-ID"] = f"<{secrets.token_hex(8)}@e2e-extern.example.net>"
+    m["Date"] = email.utils.formatdate(localtime=True)
+    m.set_content("Anbei die Rechnung.\n")
+    m.add_attachment(make_pdf(word), maintype="application", subtype="pdf", filename=f"rechnung-{word}.pdf")
+    s = smtplib.SMTP(ADDR, 25, local_hostname="mx.e2e-extern.example.net", timeout=60)
+    s._host = host("mail")
+    s.starttls(context=ssl.create_default_context(cafile=ROOT_PEM))
+    s.send_message(m)
+    s.quit()
+    print(f"OK Mail mit Anhang an {box['address']} eingeliefert (Port 25, {ADDR})")
+    t0 = time.time()
+    # Nicht auf den Zeitplan (alle 10 min) warten
+    for _ in range(12):
+        done = paperless("python3", "manage.py", "mail_fetcher")
+        if done.returncode != 0:
+            fail(f"mail_fetcher: {done.stderr.decode()[-300:]}")
+        code = ("from paperless_mail.models import ProcessedMail; "
+                f"print(ProcessedMail.objects.filter(subject__contains={word!r}).count())")
+        out = paperless("python3", "manage.py", "shell", "-v", "0", "-c", code).stdout.decode().split()
+        if out and out[-1].isdigit() and int(out[-1]) > 0:
+            break
+        time.sleep(10)
+    else:
+        fail("Mail nicht abgerufen (ProcessedMail fehlt)")
+    seconds = wait_document(word)
+    print(f"OK Anhang der Mail in Paperless, OCR-Text enthält {word!r}")
+    print(f"MESSUNG Mail bis durchsuchbar: {time.time() - t0:.0f} s (davon OCR {seconds:.0f} s)")
+
+
+def step_admin_extern():
+    browser = Browser()
+    status, _, _ = browser.request("GET", f"https://{host('dms')}/admin/")
+    if status != 403:
+        fail(f"/admin von {ADDR}: HTTP {status}, erwartet 403")
+    print(f"OK /admin von {ADDR}: 403")
+
+
+def step_bruteforce(count="7"):
+    """Falsche Passwörter an der API (Basic Auth) erzeugen „Login failed“ im Log."""
+    browser = Browser()
+    for i in range(int(count)):
+        import base64
+        auth = base64.b64encode(f"e2e-angreifer{i}:falsch-{i}".encode()).decode()
+        browser.request("GET", f"https://{host('dms')}/api/documents/", headers={"Authorization": f"Basic {auth}"})
+    print(f"OK {count} falsche Anmeldungen an /api/ von {ADDR}")
+
+
+def main():
+    steps = {"sso": step_sso, "denied": step_denied, "password-login": step_password_login,
+             "consume": step_consume, "search": step_search, "mail": step_mail,
+             "admin-extern": step_admin_extern, "bruteforce": step_bruteforce}
+    if len(sys.argv) < 2 or sys.argv[1] not in steps:
+        print(__doc__.strip(), file=sys.stderr)
+        sys.exit(2)
+    steps[sys.argv[1]](*sys.argv[2:])
+
+
+if __name__ == "__main__":
+    main()

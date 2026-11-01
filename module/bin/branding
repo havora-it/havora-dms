@@ -1,0 +1,24 @@
+#!/bin/sh
+# Logo aus havora-branding für Paperless-ngx beim Start, aufgerufen von
+# ExecStartPre der Quadlet-Unit (als hv-dms):
+#   branding <home>
+# Paperless liefert ein eigenes Logo nur aus media/logo/ aus
+# (PAPERLESS_APP_LOGO, Pfad relativ zu media). Mit havora-branding: Logo
+# dorthin kopieren und <home>/branding.env mit PAPERLESS_APP_LOGO; ohne:
+# branding.env leer, altes Logo weg, Paperless bleibt bei seinem Aussehen.
+# Ein Logo für hell und dunkel (Paperless kennt nur eins): die Variante für
+# helle Flächen, wie Anmeldeseite und Seitenleiste in der Vorgabe.
+set -eu
+home=$1
+web=${HAVORA_BRANDING_WEB:-/usr/share/havora/branding/web}
+logo=$home/media/logo
+env=$home/branding.env
+if [ -r "$web/logo-hell.svg" ]; then
+	mkdir -p "$logo"
+	cp "$web/logo-hell.svg" "$logo/havora.svg.neu"
+	mv "$logo/havora.svg.neu" "$logo/havora.svg"
+	printf '# Von havora verwaltet (bin/branding)\nPAPERLESS_APP_LOGO=/logo/havora.svg\n' >"$env"
+else
+	rm -f "$logo/havora.svg"
+	printf '# Von havora verwaltet (bin/branding): ohne havora-branding kein Logo\n' >"$env"
+fi

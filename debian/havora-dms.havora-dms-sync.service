@@ -1,0 +1,17 @@
+[Unit]
+Description=Havora Workspace: Dokumentenarchiv abgleichen (AD-Gruppen, Belegpostfach, Rechte)
+After=havora-unlock.service
+# Nur mit entsperrten Daten (Home von hv-dms, AD)
+ConditionPathIsMountPoint=/srv/hv/dms
+ConditionPathExists=/etc/havora/dms-sync.json
+StartLimitIntervalSec=1h
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/havora/modules/dms/bin/sync
+TimeoutStartSec=900
+# Gescheiterter Lauf (z. B. Paperless startet gerade): nach einer Minute
+# noch einmal statt erst mit dem nächsten Timer-Lauf
+Restart=on-failure
+RestartSec=1min

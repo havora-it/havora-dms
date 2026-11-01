@@ -1,0 +1,35 @@
+# Umwandlung nach PDF (Gotenberg mit LibreOffice und Chromium) für
+# Paperless-ngx, nur mit dms.office.enabled. Nur auf 127.0.0.1:8012.
+# Chromium ohne JavaScript und nur für lokale Dateien (keine Abrufe aus
+# Mails heraus).
+[Unit]
+Description=Havora: Dokumentenarchiv – Umwandlung nach PDF (Gotenberg)
+After=network-online.target
+
+[Container]
+Image=registry.havora-it.de/havora-dms/gotenberg:8.39
+ContainerName=havora-dms-gotenberg
+PublishPort=127.0.0.1:8012:3000/tcp
+Exec=gotenberg --chromium-disable-javascript=true --chromium-allow-list=file:///tmp/.* --log-level=warn
+NoNewPrivileges=true
+DropCapability=all
+LogDriver=journald
+LogOpt=tag=gotenberg
+HealthCmd=curl -fsS -o /dev/null --max-time 10 http://127.0.0.1:3000/health
+HealthInterval=30s
+HealthTimeout=15s
+HealthStartPeriod=120s
+HealthRetries=3
+Notify=healthy
+HealthOnFailure=kill
+AutoUpdate=registry
+
+[Service]
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=600
+MemoryHigh=640M
+MemoryMax=768M
+
+[Install]
+WantedBy=default.target

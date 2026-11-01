@@ -1,0 +1,12 @@
+havora-dms (0.1.0) unstable; urgency=medium
+
+  * Erste Fassung: Dokumentenarchiv auf Basis von Paperless-ngx 3.4
+    (ADR 0029). Anmeldung nur per SSO über Authelia (2FA, AD-Gruppen
+    havora-dms-users und havora-dms-admins), PostgreSQL und Valkey aus
+    havora-db, Eingangsordner, Belegpostfach belege@ mit havora-mail
+    (Dienstkonto und Geräte-Passwort automatisch), OCR deu+eng, Datasets
+    dms/data, dms/media (1M), dms/consume, optional Tika und Gotenberg,
+    Logo aus havora-branding, CrowdSec-Parser aus dem Hub, Dienste in
+    havora status.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 02 Nov 2026 01:00:00 +0100

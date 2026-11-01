@@ -1,0 +1,239 @@
+#!/usr/bin/python3 -I
+"""Abgleich des Dokumentenarchivs (havora-dms-sync.service, als root).
+
+1. AD: Gruppen aus dms.access (user_groups, admin_group) anlegen, falls sie
+   fehlen (leer; samba-tool über havora-samba-exec).
+2. Mit havora-mail und dms.mail_import: Dienstkonto havora-<adresse> mit
+   Mailadresse <adresse>@<domain> (Zufallspasswort, läuft nicht ab) und ein
+   Geräte-Passwort dafür (havora-mail device-password), gehalten unter
+   /srv/hv/dms/.sync/mailbox.json (0600 root). Ein Passwort, das Stalwart
+   abweist (z. B. im Webmailer gelöscht), ersetzt der Abgleich.
+3. Paperless (lib/paperless_setup.py per podman exec im Container):
+   Gruppen mit Rechten, Mailkonto und Regel des Belegpostfachs.
+
+Ergebnis in /srv/hv/dms/.sync/state.json (für bin/status). Einstellungen aus
+/etc/havora/dms-sync.json (von havora apply, ohne Secrets).
+
+Aufruf: sync [--config DATEI]
+Umgebung für Tests: HAVORA_SAMBA_EXEC, HAVORA_MAIL_CLI, HAVORA_DMS_HOME,
+HAVORA_DMS_EXEC (ersetzt „podman exec“ beim Dienstnutzer).
+"""
+import datetime
+import imaplib
+import json
+import os
+import pwd
+import re
+import ssl
+import subprocess
+import sys
+from pathlib import Path
+
+CONFIG = Path("/etc/havora/dms-sync.json")
+HOME = Path(os.environ.get("HAVORA_DMS_HOME", "/srv/hv/dms"))
+STATE_DIR = HOME / ".sync"
+SAMBA_EXEC = os.environ.get("HAVORA_SAMBA_EXEC", "/usr/sbin/havora-samba-exec")
+MAIL_CLI = os.environ.get("HAVORA_MAIL_CLI", "/usr/sbin/havora-mail")
+USER = "hv-dms"
+CONTAINER = "havora-dms-paperless"
+SETUP = "/havora/paperless_setup.py"
+DEVICE_NAME = "Dokumentenarchiv (Belegabruf)"
+
+
+class SyncError(Exception):
+    pass
+
+
+def run(args, **kwargs):
+    kwargs.setdefault("capture_output", True)
+    kwargs.setdefault("text", True)
+    kwargs.setdefault("timeout", 300)
+    if "input" not in kwargs:
+        kwargs.setdefault("stdin", subprocess.DEVNULL)
+    return subprocess.run(args, **kwargs)
+
+
+def samba(*args, check=True):
+    result = run([SAMBA_EXEC, *args], timeout=120)
+    if check and result.returncode != 0:
+        raise SyncError(f"{args[0]} {' '.join(args[1:3])}: {(result.stderr or result.stdout).strip()[:300]}")
+    return result
+
+
+def ensure_group(name):
+    if samba("samba-tool", "group", "show", name, check=False).returncode == 0:
+        return False
+    samba("samba-tool", "group", "add", name,
+          "--description=Havora: Zugang zum Dokumentenarchiv (havora-dms)")
+    return True
+
+
+def ensure_account(box):
+    """Dienstkonto mit Mailadresse im AD; True, wenn neu angelegt."""
+    account = box["account"]
+    if samba("samba-tool", "user", "show", account, check=False).returncode == 0:
+        return False
+    samba("samba-tool", "user", "add", account, "--random-password", "--mail-address", box["address"],
+          "--given-name", "Belegpostfach",
+          "--description", "Havora: Dienstpostfach des Dokumentenarchivs (havora-dms), keine Anmeldung")
+    samba("samba-tool", "user", "setexpiry", account, "--noexpiry")
+    return True
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+
+
+def write_json(path, data):
+    STATE_DIR.mkdir(mode=0o700, exist_ok=True)
+    os.chmod(STATE_DIR, 0o700)
+    tmp = path.with_suffix(".neu")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+class _Imap(imaplib.IMAP4_SSL):
+    """IMAPS über 127.0.0.1, TLS geprüft gegen den Namen des Mailservers."""
+
+    def __init__(self, server_name, port):
+        self._server_name = server_name
+        super().__init__("127.0.0.1", port, ssl_context=ssl.create_default_context(), timeout=15)
+
+    def _create_socket(self, timeout):
+        sock = imaplib.IMAP4._create_socket(self, timeout)
+        return self.ssl_context.wrap_socket(sock, server_hostname=self._server_name)
+
+
+def imap_login(box, password):
+    """True: angemeldet; False: Stalwart weist das Passwort ab; None: nicht prüfbar."""
+    try:
+        conn = _Imap(box["imap_host"], box["imap_port"])
+    except (OSError, ssl.SSLError, imaplib.IMAP4.error):
+        return None
+    try:
+        conn.login(box["address"], password)
+        conn.logout()
+        return True
+    except imaplib.IMAP4.error as e:
+        text = str(e).lower()
+        if "auth" in text or "invalid" in text or "credentials" in text:
+            return False
+        return None
+    except OSError:
+        return None
+
+
+def device_password(box):
+    result = run([MAIL_CLI, "device-password", box["address"], "--name", DEVICE_NAME], timeout=120)
+    if result.returncode != 0:
+        raise SyncError(f"havora-mail device-password: {(result.stderr or result.stdout).strip()[:300]}")
+    match = re.search(r"^\s*Passwort:\s*(\S+)\s*$", result.stdout, re.M)
+    if not match:
+        raise SyncError("havora-mail device-password: kein Passwort in der Ausgabe")
+    return match.group(1)
+
+
+def mailbox_password(box):
+    """Passwort des Belegpostfachs (gespeichert oder neu); (Passwort, Hinweis)."""
+    path = STATE_DIR / "mailbox.json"
+    stored = read_json(path) or {}
+    if stored.get("address") == box["address"] and stored.get("password"):
+        ok = imap_login(box, stored["password"])
+        if ok is not False:
+            return stored["password"], "Geräte-Passwort vorhanden" + (
+                "" if ok else " (Anmeldung per IMAP nicht prüfbar)")
+        note = "Geräte-Passwort von Stalwart abgewiesen, neu angelegt"
+    else:
+        note = "Geräte-Passwort angelegt"
+    password = device_password(box)
+    write_json(path, {"address": box["address"], "password": password,
+                      "created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")})
+    return password, note
+
+
+def podman_exec(args, data):
+    """Befehl im Container von Paperless (als hv-dms), JSON auf stdin."""
+    forced = os.environ.get("HAVORA_DMS_EXEC")
+    if forced:
+        cmd = [forced, *args]
+        env = None
+    else:
+        uid = pwd.getpwnam(USER).pw_uid
+        cmd = ["runuser", "-u", USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}", "podman", "exec", "-i",
+               "-w", "/usr/src/paperless/src", CONTAINER, *args]
+        env = None
+    return run(cmd, input=json.dumps(data), env=env, timeout=600)
+
+
+def paperless_setup(conf, password):
+    box = conf.get("mailbox")
+    spec = {"user_groups": conf["user_groups"], "admin_group": conf["admin_group"], "mailbox": None}
+    if box:
+        spec["mailbox"] = {"address": box["address"], "imap_host": box["imap_host"],
+                           "imap_port": box["imap_port"], "password": password, "keyword": box["keyword"]}
+    result = podman_exec(["python3", "manage.py", "shell", "-v", "0", "-c",
+                          f"exec(open({SETUP!r}).read())"], spec)
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if result.returncode != 0 or not lines:
+        raise SyncError(f"Einrichtung in Paperless gescheitert: {(result.stderr or result.stdout).strip()[-400:]}")
+    try:
+        return json.loads(lines[-1])
+    except ValueError as e:
+        raise SyncError(f"Einrichtung in Paperless: unerwartete Ausgabe {lines[-1][:200]!r}") from e
+
+
+def container_active():
+    if os.environ.get("HAVORA_DMS_EXEC"):
+        return True
+    result = run(["systemctl", "--user", "-M", f"{USER}@", "is-active", f"{CONTAINER}.service"], timeout=30)
+    return result.stdout.strip() == "active"
+
+
+def sync(conf):
+    report = {"groups_created": [], "mailbox": None, "paperless": None}
+    for name in dict.fromkeys(conf["user_groups"] + [conf["admin_group"]]):
+        if ensure_group(name):
+            report["groups_created"].append(name)
+    password = None
+    box = conf.get("mailbox")
+    if box:
+        created = ensure_account(box)
+        password, note = mailbox_password(box)
+        report["mailbox"] = {"address": box["address"], "account_created": created, "note": note}
+    if not container_active():
+        raise SyncError(f"{CONTAINER}.service nicht aktiv (systemctl --user -M {USER}@ status {CONTAINER})")
+    report["paperless"] = paperless_setup(conf, password)
+    return report
+
+
+def main(argv):
+    path = CONFIG
+    if len(argv) == 3 and argv[1] == "--config":
+        path = Path(argv[2])
+    elif len(argv) != 1:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    conf = json.loads(path.read_text())
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    try:
+        report = sync(conf)
+    except (SyncError, OSError, subprocess.SubprocessError, KeyError) as e:
+        write_json(STATE_DIR / "state.json", {"time": now, "ok": False, "error": str(e)})
+        print(f"havora-dms sync: {e}", file=sys.stderr)
+        return 1
+    write_json(STATE_DIR / "state.json", {"time": now, "ok": True, **report})
+    groups = ", ".join(report["groups_created"]) or "keine"
+    box = report["mailbox"]
+    print(f"Dokumentenarchiv: AD-Gruppen neu: {groups}; "
+          + (f"Belegpostfach {box['address']}: {box['note']}; " if box else "kein Belegpostfach; ")
+          + f"Paperless: {json.dumps(report['paperless'], ensure_ascii=False)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,11 @@
+[Unit]
+Description=Havora Workspace: Dokumentenarchiv regelmäßig abgleichen
+
+[Timer]
+OnActiveSec=1min
+OnBootSec=5min
+OnUnitActiveSec=1h
+Unit=havora-dms-sync.service
+
+[Install]
+WantedBy=timers.target
