@@ -27,6 +27,9 @@ Volume=%h/data:/usr/src/paperless/data
 Volume=%h/media:/usr/src/paperless/media
 Volume=%h/consume:/usr/src/paperless/consume
 Volume=%h/export:/usr/src/paperless/export
+# Arbeitsverzeichnis der Texterkennung auf der Platte statt im RAM (tmpfs
+# von ReadOnly zählte gegen MemoryMax)
+Volume=%h/scratch:/scratch
 # Einrichtung von Gruppen und Mailkonto (bin/sync über podman exec)
 Volume=/usr/share/havora/modules/dms/lib:/havora:ro
 # Zertifikate des Hosts (ca-certificates aus Debian, eigene Wurzeln unter
@@ -35,12 +38,14 @@ Volume=/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
 EnvironmentFile=%h/paperless.env
 # Logo aus havora-branding (bin/branding, ExecStartPre); leer ohne
 EnvironmentFile=%h/branding.env
-# Nicht ReadOnly: s6-overlay setzt beim Start die UID des Nutzers paperless
-# (USERMAP_UID=0, /etc/passwd). Nur die Capabilities, die s6 dafür und für
-# s6-setuidgid braucht
+# Paperless läuft im Container als root, also als hv-dms (rootless), im
+# „non-root“-Modus des Images (USER_IS_NON_ROOT in paperless.env): kein
+# usermod und kein chown beim Start (USERMAP_UID=0 kopierte bei jedem Start
+# 450 MB des Images, im E2E über eine Minute), kein s6-setuidgid. Damit
+# read-only und ohne jede Capability
+ReadOnly=true
 NoNewPrivileges=true
 DropCapability=all
-AddCapability=CHOWN DAC_OVERRIDE FOWNER SETUID SETGID
 LogDriver=journald
 # Kennung im Journal (SYSLOG_IDENTIFIER): Der CrowdSec-Parser
 # andreasbrett/paperless-ngx-logs erwartet das Programm paperless-ngx
@@ -59,7 +64,7 @@ StopTimeout=60
 AutoUpdate=registry
 
 [Service]
-ExecStartPre=mkdir -p %h/export
+ExecStartPre=mkdir -p %h/export %h/scratch
 # Logo aus havora-branding nach media/logo und branding.env; ohne
 # havora-branding leer, Paperless bleibt bei seinem Aussehen
 ExecStartPre=/usr/share/havora/modules/dms/bin/branding %h

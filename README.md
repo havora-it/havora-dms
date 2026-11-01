@@ -76,8 +76,9 @@ Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
 ## Container
 
 - `havora-dms-paperless`: Webserver, Worker, Zeitplaner und Eingangsordner in einem Container (s6-overlay), `Network=pasta` mit `169.254.1.3` für PostgreSQL, Valkey, Authelia und Stalwart, nur `127.0.0.1:8010`.
-  - `USERMAP_UID=0`/`USERMAP_GID=0`: Paperless läuft im Container als root, also als `hv-dms` ohne Rechte auf dem Host; alle Dateien auf den Datasets gehören `hv-dms`. Mit der UID 1000 des Images gehörten sie einer subuid, und root müsste im Eingangsordner mit `podman unshare` arbeiten.
-  - Nicht `ReadOnly`: s6-overlay ändert beim Start die UID des Nutzers `paperless` in `/etc/passwd`. Capabilities nur `CHOWN DAC_OVERRIDE FOWNER SETUID SETGID` (für s6-setuidgid und die Ordner), `NoNewPrivileges`.
+  - Paperless läuft im Container als root, also als `hv-dms` ohne Rechte auf dem Host; alle Dateien auf den Datasets gehören `hv-dms`. Mit der UID 1000 des Images gehörten sie einer subuid, und root müsste im Eingangsordner mit `podman unshare` arbeiten.
+  - „Non-root“-Modus des Images (`USER_IS_NON_ROOT=true`): kein `usermod`/`chown` und kein `s6-setuidgid` beim Start. Die erste Fassung mit `USERMAP_UID=0` kopierte bei jedem Start ~450 MB des Images (usermod ändert alle Dateien im Home `/usr/src/paperless`), im E2E über eine Minute. Damit `ReadOnly=true`, `DropCapability=all` ohne Ausnahme, `NoNewPrivileges`. Die Variable ist eine interne Schnittstelle der s6-Skripte des Images (geprüft mit 3.4.1); bei neuen Linien prüft der Kurztest in freehold-images den Start.
+  - Arbeitsverzeichnis der OCR auf der Platte (`%h/scratch`), nicht im tmpfs (zählte gegen `MemoryMax`).
   - Healthcheck `/accounts/login/` (braucht Django und die Datenbank), `Notify=healthy`, `HealthOnFailure=kill`, `HealthStartPeriod=600s` (erster Start mit Image und Migrationen), `StopTimeout=60`.
   - `MemoryHigh=1280M`, `MemoryMax=1536M`; gemessen siehe unten.
 - Mit `dms.office.enabled`: `havora-dms-tika` (127.0.0.1:8011, read-only) und `havora-dms-gotenberg` (127.0.0.1:8012; Chromium ohne JavaScript, nur lokale Dateien), je `MemoryMax=768M`.

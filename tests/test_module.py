@@ -146,7 +146,8 @@ def test_env_database_valkey_sso():
     assert env["PAPERLESS_DBHOST"] == "169.254.1.3" and env["PAPERLESS_DBPASS"] == "geheim-db_paperless"
     assert env["PAPERLESS_REDIS"] == "redis://dms:geheim-valkey_dms@169.254.1.3:6379/0"
     assert env["PAPERLESS_REDIS_PREFIX"] == "dms:"
-    assert env["USERMAP_UID"] == "0" == env["USERMAP_GID"]
+    assert env["USER_IS_NON_ROOT"] == "true" and "USERMAP_UID" not in env
+    assert env["PAPERLESS_SCRATCH_DIR"] == "/scratch"
     assert env["PAPERLESS_OCR_LANGUAGE"] == "deu+eng"
     assert env["PAPERLESS_ENABLE_UPDATE_CHECK"] == "false" and env["PAPERLESS_AUDIT_LOG_ENABLED"] == "true"
     assert env["PAPERLESS_FILENAME_FORMAT"] == "{{ created_year }}/{{ correspondent }}/{{ title }}"
@@ -195,7 +196,8 @@ def test_quadlet_paperless():
     assert re.findall(r"^PublishPort=(.*)$", text, re.M) == ["127.0.0.1:8010:8000/tcp"]
     assert c["Network"] == "pasta:--map-host-loopback,169.254.1.3"
     assert re.findall(r"^AddHost=(.*)$", text, re.M) == ["sso.muster.de:169.254.1.3", "mail.muster.de:169.254.1.3"]
-    assert c["DropCapability"] == "all" and c["AddCapability"] == "CHOWN DAC_OVERRIDE FOWNER SETUID SETGID"
+    assert c["DropCapability"] == "all" and "AddCapability" not in c and c["ReadOnly"] == "true"
+    assert "Volume=%h/scratch:/scratch" in text
     assert c["NoNewPrivileges"] == "true" and c["LogOpt"] == "tag=paperless-ngx"
     assert "Volume=/usr/share/havora/modules/dms/lib:/havora:ro" in text
     assert "EnvironmentFile=%h/branding.env" in text
