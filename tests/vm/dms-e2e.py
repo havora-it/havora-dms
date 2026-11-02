@@ -13,6 +13,7 @@ Ausgaben ohne Passwörter und Tokens. Messwerte als Zeilen „MESSUNG …“.
 import email.message
 import email.utils
 import http.client
+import imaplib
 import importlib.util
 import json
 import os
@@ -324,6 +325,11 @@ def step_mail(word):
     s.quit()
     print(f"OK Mail mit Anhang an {box['address']} eingeliefert (Port 25, {ADDR})")
     t0 = time.time()
+    # Der Spamordner wird nicht übernommen (Entscheidung 2026-11-02). Im
+    # Testnetz stuft Stalwart den fremden Absender oft als Spam ein: dann
+    # verschiebt der Test die Mail wie ein Verantwortlicher in den Posteingang
+    where = triage_spam(box, m["Message-ID"])
+    print(f"OK Mail gefunden ({where})")
     # Nicht auf den Zeitplan (alle 10 min) warten
     for _ in range(12):
         done = paperless("python3", "manage.py", "mail_fetcher")
@@ -340,6 +346,85 @@ def step_mail(word):
     seconds = wait_document(word)
     print(f"OK Anhang der Mail in Paperless, OCR-Text enthält {word!r}")
     print(f"MESSUNG Mail bis durchsuchbar: {time.time() - t0:.0f} s (davon OCR {seconds:.0f} s)")
+
+
+def imap_box(box):
+    password = json.loads(Path("/srv/hv/dms/.sync/mailbox.json").read_text())["password"]
+
+    class Imap(imaplib.IMAP4_SSL):
+        def _create_socket(self, timeout):
+            return self.ssl_context.wrap_socket(imaplib.IMAP4._create_socket(self, timeout),
+                                                server_hostname=box["imap_host"])
+    conn = Imap("127.0.0.1", box["imap_port"], ssl_context=ssl.create_default_context(cafile=ROOT_PEM))
+    conn.login(box["address"], password)
+    return conn
+
+
+def triage_spam(box, message_id, timeout=120):
+    """Wartet auf die Mail; liegt sie im Spamordner, wird sie in den Posteingang verschoben."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        conn = imap_box(box)
+        try:
+            for folder in ("INBOX", box["junk_folder"]):
+                conn.select(f'"{folder}"')
+                typ, data = conn.search(None, "HEADER", "Message-ID", message_id)
+                ids = data[0].split() if typ == "OK" and data and data[0] else []
+                if ids and folder == "INBOX":
+                    return "im Posteingang"
+                if ids:
+                    for i in ids:
+                        conn.copy(i, "INBOX")
+                        conn.store(i, "+FLAGS", "\\Deleted")
+                    conn.expunge()
+                    return "im Spamordner, in den Posteingang verschoben wie ein Verantwortlicher"
+        finally:
+            conn.logout()
+        time.sleep(5)
+    fail(f"Mail {message_id} nicht im Belegpostfach")
+
+
+def step_spam_left(word):
+    """Mail an das Belegpostfach, die im Spamordner bleibt, wird nicht übernommen."""
+    box = json.loads(Path("/etc/havora/dms-sync.json").read_text())["mailbox"]
+    conn = imap_box(box)
+    try:
+        m = email.message.EmailMessage()
+        m["From"] = "spam@e2e-extern.example.net"
+        m["To"] = box["address"]
+        m["Subject"] = f"Spam {word}"
+        m["Message-ID"] = f"<{secrets.token_hex(8)}@e2e-extern.example.net>"
+        m["Date"] = email.utils.formatdate(localtime=True)
+        m.set_content("Spam\n")
+        m.add_attachment(make_pdf(word), maintype="application", subtype="pdf", filename=f"spam-{word}.pdf")
+        conn.append(f'"{box["junk_folder"]}"', "", imaplib.Time2Internaldate(time.time() - 10 * 86400),
+                    m.as_bytes())
+    finally:
+        conn.logout()
+    done = paperless("python3", "manage.py", "mail_fetcher")
+    if done.returncode != 0:
+        fail(f"mail_fetcher: {done.stderr.decode()[-300:]}")
+    code = ("from documents.models import Document; "
+            f"print(Document.objects.filter(content__icontains={word!r}).count())")
+    out = paperless("python3", "manage.py", "shell", "-v", "0", "-c", code).stdout.decode().split()
+    if not out or out[-1] != "0":
+        fail(f"Anhang aus dem Spamordner übernommen ({out[-1:]})")
+    print("OK Mail im Spamordner (10 Tage alt, ungelesen) nicht übernommen")
+
+
+def step_spam_read():
+    """Verantwortlicher sichtet den Spamordner: alle Mails als gelesen markieren."""
+    box = json.loads(Path("/etc/havora/dms-sync.json").read_text())["mailbox"]
+    conn = imap_box(box)
+    try:
+        conn.select(f'"{box["junk_folder"]}"')
+        typ, data = conn.search(None, "ALL")
+        ids = data[0].split() if typ == "OK" and data and data[0] else []
+        for i in ids:
+            conn.store(i, "+FLAGS", "\\Seen")
+    finally:
+        conn.logout()
+    print(f"OK {len(ids)} Mail(s) im Spamordner als gelesen markiert")
 
 
 def step_admin_extern():
@@ -363,7 +448,7 @@ def step_bruteforce(count="7"):
 def main():
     steps = {"sso": step_sso, "denied": step_denied, "password-login": step_password_login,
              "consume": step_consume, "search": step_search, "mail": step_mail,
-             "admin-extern": step_admin_extern, "bruteforce": step_bruteforce}
+             "admin-extern": step_admin_extern, "bruteforce": step_bruteforce, "spam-left": step_spam_left, "spam-read": step_spam_read}
     if len(sys.argv) < 2 or sys.argv[1] not in steps:
         print(__doc__.strip(), file=sys.stderr)
         sys.exit(2)

@@ -32,12 +32,20 @@
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": {"$ref": "#/$defs/dms_ad_group"},
-              "default": ["havora-dms-users"],
+              "items": {
+                "$ref": "#/$defs/dms_ad_group"
+              },
+              "default": [
+                "havora-dms-users"
+              ],
               "description": "Mitglieder (auch verschachtelt) dürfen sich anmelden: Dokumente ansehen, hochladen und Metadaten bearbeiten, aber nicht löschen. Authelia weist alle anderen ab. Fehlende Gruppen legt der Abgleich im AD an (leer)"
             },
             "admin_group": {
-              "allOf": [{"$ref": "#/$defs/dms_ad_group"}],
+              "allOf": [
+                {
+                  "$ref": "#/$defs/dms_ad_group"
+                }
+              ],
               "default": "havora-dms-admins",
               "description": "Mitglieder sind Superuser in Paperless (alle Rechte, auch Löschen, Einstellungen, Mailkonten); bei jeder Anmeldung nach dem AD gesetzt"
             }
@@ -52,8 +60,19 @@
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": {"enum": ["deu", "eng", "fra", "ita", "spa"]},
-              "default": ["deu", "eng"],
+              "items": {
+                "enum": [
+                  "deu",
+                  "eng",
+                  "fra",
+                  "ita",
+                  "spa"
+                ]
+              },
+              "default": [
+                "deu",
+                "eng"
+              ],
               "description": "Sprachen der Texterkennung (Tesseract, im Image enthalten); die erste ist die Hauptsprache"
             }
           }
@@ -66,13 +85,29 @@
             "enabled": {
               "type": "boolean",
               "default": true,
-              "description": "Mit havora-mail: Dienstpostfach anlegen und Anhänge daraus übernehmen (IMAP, alle 10 min). Ohne havora-mail ohne Wirkung"
+              "description": "Mit havora-mail: Dienstpostfach anlegen und Anhänge aus dem Posteingang übernehmen (IMAP, alle 10 min). Der Spamordner wird nicht übernommen; ihn prüfen die Verantwortlichen (reviewers_group). Ohne havora-mail ohne Wirkung"
             },
             "address": {
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
               "default": "belege",
               "description": "Lokaler Teil der Adresse des Dienstpostfachs (<address>@<domain.primary>); das AD-Konto heißt havora-<address>"
+            },
+            "reviewers_group": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/dms_ad_group"
+                }
+              ],
+              "default": "havora-dms-belege",
+              "description": "AD-Gruppe der Verantwortlichen für das Belegpostfach: binden es ein und prüfen den Spamordner regelmäßig. Fehlt sie, legt der Abgleich sie an (leer)"
+            },
+            "spam_review_days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90,
+              "default": 7,
+              "description": "havora status warnt, wenn im Spamordner des Belegpostfachs ungelesene Mails liegen, die älter sind als so viele Tage"
             }
           }
         },

@@ -16,11 +16,15 @@ Fehler), und der Stand des Belegpostfachs aus dem Abgleich.
 
 Umgebung: HAVORA_HOME (Standard /srv/hv/dms); für Tests HAVORA_DMS_URL
 (Standard http://127.0.0.1:8010), HAVORA_DMS_UNIT_STATE (ersetzt die Abfrage
-bei systemd), HAVORA_DMS_NOW (Unix-Zeit).
+bei systemd), HAVORA_DMS_NOW (Unix-Zeit), HAVORA_DMS_SYNC_CONFIG (Standard
+/etc/havora/dms-sync.json), HAVORA_DMS_SPAM_RESULT (Anzahl bzw. „fehler:…“
+statt der IMAP-Abfrage).
 """
 import datetime
+import imaplib
 import json
 import os
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -32,6 +36,7 @@ URL = os.environ.get("HAVORA_DMS_URL", "http://127.0.0.1:8010")
 UNIT = "havora-dms-paperless.service"
 USER = "hv-dms"
 SYNC_MAX_AGE = 2 * 3600
+SYNC_CONFIG = os.environ.get("HAVORA_DMS_SYNC_CONFIG", "/etc/havora/dms-sync.json")
 STUCK_AFTER = 30 * 60
 
 
@@ -133,7 +138,70 @@ def stuck_files():
     return total, sorted(stuck)
 
 
-def intake(state):
+class _Imap(imaplib.IMAP4_SSL):
+    """IMAPS über 127.0.0.1, TLS geprüft gegen den Namen des Mailservers."""
+
+    def __init__(self, server_name, port):
+        self._server_name = server_name
+        super().__init__("127.0.0.1", port, ssl_context=ssl.create_default_context(), timeout=10)
+
+    def _create_socket(self, timeout):
+        sock = imaplib.IMAP4._create_socket(self, timeout)
+        return self.ssl_context.wrap_socket(sock, server_hostname=self._server_name)
+
+
+def spam_unseen(box, days):
+    """Ungelesene Mails im Spamordner, älter als days; wirft bei Fehlern."""
+    forced = os.environ.get("HAVORA_DMS_SPAM_RESULT")
+    if forced is not None:
+        if forced.startswith("fehler:"):
+            raise OSError(forced[7:])
+        return int(forced)
+    with open(os.path.join(HOME, ".sync", "mailbox.json"), encoding="utf-8") as f:
+        password = json.load(f)["password"]
+    before = datetime.date.fromtimestamp(now() - days * 86400).strftime("%d-%b-%Y")
+    conn = _Imap(box["imap_host"], box["imap_port"])
+    try:
+        conn.login(box["address"], password)
+        typ, _ = conn.select(f'"{box["junk_folder"]}"', readonly=True)
+        if typ != "OK":
+            raise OSError(f"Ordner {box['junk_folder']} nicht lesbar")
+        typ, data = conn.search(None, "UNSEEN", "BEFORE", before)
+        return len(data[0].split()) if typ == "OK" and data and data[0] else 0
+    finally:
+        try:
+            conn.logout()
+        except (OSError, imaplib.IMAP4.error):
+            pass
+
+
+def spam_check(conf):
+    """(Zustand, Metrik, Text) zum Spamordner des Belegpostfachs oder None."""
+    box = (conf or {}).get("mailbox")
+    if not box or not box.get("junk_folder"):
+        return None
+    days = int(box.get("spam_review_days") or 7)
+    try:
+        count = spam_unseen(box, days)
+    except (OSError, ValueError, KeyError, imaplib.IMAP4.error, ssl.SSLError) as e:
+        return OK, "", f"Spamordner von {box['address']} nicht prüfbar ({e})"
+    if count:
+        group = box.get("reviewers_group") or "Verantwortliche"
+        return WARN, f"spam_unseen={count}", (
+            f"{count} ungelesene Mail(s) älter als {days} Tage im Spamordner von {box['address']}: "
+            f"prüfen (Gruppe {group}), echte Belege in den Posteingang verschieben")
+    return OK, "spam_unseen=0", f"Spamordner von {box['address']} gesichtet"
+
+
+def read_sync_config():
+    try:
+        with open(SYNC_CONFIG, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def intake(state, conf=None):
     try:
         total, stuck = stuck_files()
     except OSError as e:
@@ -152,6 +220,13 @@ def intake(state):
         parts.append(f"Belegpostfach {box.get('address')}: {box.get('note')}")
     elif state and state.get("ok"):
         parts.append("kein Belegpostfach")
+    spam = spam_check(conf)
+    if spam:
+        s_state, s_metric, s_text = spam
+        worst = max(worst, s_state)
+        if s_metric:
+            metrics += "|" + s_metric
+        parts.append(s_text)
     return worst, metrics, "; ".join(parts)
 
 
@@ -162,7 +237,7 @@ def main():
         state = {"ok": False, "error": f"state.json nicht lesbar ({e})"}
     s, text = archive(state)
     line(s, "Dokumentenarchiv", "", text)
-    s, metrics, text = intake(state)
+    s, metrics, text = intake(state, read_sync_config())
     line(s, "Dokumentenarchiv Eingang", metrics, text)
 
 

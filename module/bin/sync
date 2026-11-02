@@ -3,7 +3,8 @@
 
 1. AD: Gruppen aus dms.access (user_groups, admin_group) anlegen, falls sie
    fehlen (leer; samba-tool über havora-samba-exec).
-2. Mit havora-mail und dms.mail_import: Dienstkonto havora-<adresse> mit
+2. Mit havora-mail und dms.mail_import: AD-Gruppe der Verantwortlichen
+   (dms.mail_import.reviewers_group, prüfen den Spamordner), Dienstkonto havora-<adresse> mit
    Mailadresse <adresse>@<domain> (Zufallspasswort, läuft nicht ab) und ein
    Geräte-Passwort dafür (havora-mail device-password), gehalten unter
    /srv/hv/dms/.sync/mailbox.json (0600 root). Ein Passwort, das Stalwart
@@ -60,11 +61,10 @@ def samba(*args, check=True):
     return result
 
 
-def ensure_group(name):
+def ensure_group(name, description="Havora: Zugang zum Dokumentenarchiv (havora-dms)"):
     if samba("samba-tool", "group", "show", name, check=False).returncode == 0:
         return False
-    samba("samba-tool", "group", "add", name,
-          "--description=Havora: Zugang zum Dokumentenarchiv (havora-dms)")
+    samba("samba-tool", "group", "add", name, f"--description={description}")
     return True
 
 
@@ -178,8 +178,7 @@ def paperless_setup(conf, password):
     spec = {"user_groups": conf["user_groups"], "admin_group": conf["admin_group"], "mailbox": None}
     if box:
         spec["mailbox"] = {"address": box["address"], "imap_host": box["imap_host"],
-                           "imap_port": box["imap_port"], "password": password, "keyword": box["keyword"],
-                           "junk_folder": box.get("junk_folder")}
+                           "imap_port": box["imap_port"], "password": password, "keyword": box["keyword"]}
     result = podman_exec(["python3", "manage.py", "shell", "-v", "0", "-c",
                           f"exec(open({SETUP!r}).read())"], spec)
     lines = [line for line in result.stdout.splitlines() if line.strip()]
@@ -206,6 +205,12 @@ def sync(conf):
     password = None
     box = conf.get("mailbox")
     if box:
+        # Verantwortliche für das Belegpostfach (Spamordner prüfen). Den
+        # Zugriff auf das Postfach gibt havora-mail noch nicht frei
+        # (Folgeaufgabe, README)
+        if box.get("reviewers_group") and ensure_group(
+                box["reviewers_group"], f"Havora: Verantwortliche für das Belegpostfach {box['address']} (havora-dms)"):
+            report["groups_created"].append(box["reviewers_group"])
         created = ensure_account(box)
         password, note = mailbox_password(box)
         report["mailbox"] = {"address": box["address"], "account_created": created, "note": note}

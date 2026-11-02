@@ -156,7 +156,7 @@ check "PDF (nur Bild) über den Eingangsordner, OCR-Text erkannt" dms_loc consum
 check "Volltextsuche als e2e-bert findet das Kennwort (von außen)" dms_ext search e2e-bert Bananenkiste
 check "Mail mit PDF-Anhang an belege@$domain landet in Paperless" dms_ext mail Kirschkuchen
 check "Volltextsuche als e2e-anna findet den Mail-Anhang" dms_ext search e2e-anna Kirschkuchen
-check "Mail bleibt im Postfach, markiert (IMAP-Schlüsselwort havora-dms, Posteingang oder Spamordner)" sut "python3 - <<'PY'
+check "Mail bleibt im Postfach, markiert (IMAP-Schlüsselwort havora-dms)" sut "python3 - <<'PY'
 import imaplib, json, ssl
 box = json.load(open('/etc/havora/dms-sync.json'))['mailbox']
 pw = json.load(open('/srv/hv/dms/.sync/mailbox.json'))['password']
@@ -165,14 +165,15 @@ class I(imaplib.IMAP4_SSL):
         return self.ssl_context.wrap_socket(imaplib.IMAP4._create_socket(self, timeout), server_hostname=box['imap_host'])
 c = I('127.0.0.1', 4993, ssl_context=ssl.create_default_context(cafile='/root/e2e-acme-root.pem'))
 c.login(box['address'], pw)
-n = {}
-for folder in ('INBOX', '\"Junk Mail\"'):
-    c.select(folder)
-    typ, data = c.search(None, 'KEYWORD', 'havora-dms')
-    n[folder] = len(data[0].split())
-assert sum(n.values()) >= 1, n
-print('OK Mail(s) mit Schlüsselwort havora-dms im Postfach:', n)
+c.select('INBOX')
+typ, data = c.search(None, 'KEYWORD', 'havora-dms')
+n = len(data[0].split())
+assert n >= 1, data
+print('OK', n, 'Mail(s) mit Schlüsselwort havora-dms im Posteingang')
 PY"
+check "Spamordner wird nicht übernommen" dms_loc spam-left Pflaumenmus
+check "Status: WARN für ungelesene Mail im Spamordner (älter als 7 Tage)" sut "/usr/lib/check_mk_agent/local/havora | grep '\"Havora Dokumentenarchiv Eingang\"' | tee /dev/stderr | grep -q '^1 .*ungelesene Mail(s) älter als 7 Tage im Spamordner'"
+check "Spamordner gesichtet: Mail gelesen, Status wieder OK" sh -c "ssh $ssh_opts root@$ip 'cd /; DMS_ADDR=127.0.0.1 python3 /root/dms-e2e.py spam-read' && ssh $ssh_opts root@$ip '/usr/lib/check_mk_agent/local/havora' | grep -q '^0 \"Havora Dokumentenarchiv Eingang\"'"
 check "Speicher nach Anmeldung und Verarbeitung" memory "nach Verarbeitung"
 
 echo "== CrowdSec"

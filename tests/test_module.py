@@ -129,7 +129,8 @@ def test_schema_defaults():
     dms = defaults(SCHEMA["properties"]["dms"])
     assert dms["access"] == {"user_groups": ["havora-dms-users"], "admin_group": "havora-dms-admins"}
     assert dms["ocr"]["languages"] == ["deu", "eng"]
-    assert dms["mail_import"] == {"enabled": True, "address": "belege"}
+    assert dms["mail_import"] == {"enabled": True, "address": "belege", "reviewers_group": "havora-dms-belege",
+                                  "spam_review_days": 7}
     assert dms["office"]["enabled"] is False and dms["trash_days"] == 30
     v = jsonschema.Draft202012Validator(SCHEMA)
     assert not list(v.iter_errors({"dms": {"ocr": {"languages": ["deu", "fra"]}, "access": {"admin_group": "IT"}}}))
@@ -251,7 +252,8 @@ def test_sync_json():
                     "url": "https://dms.muster.de",
                     "mailbox": {"address": "belege@muster.de", "account": "havora-belege",
                                 "imap_host": "mail.muster.de", "imap_port": 4993, "keyword": "havora-dms",
-                                "junk_folder": "Junk Mail"}}
+                                "junk_folder": "Junk Mail", "reviewers_group": "havora-dms-belege",
+                                "spam_review_days": 7}}
     assert json.loads(render("sync.json.j2", cfg=config(mail=False)))["mailbox"] is None
     off = config({"mail_import": {"enabled": False}})
     assert json.loads(render("sync.json.j2", cfg=off))["mailbox"] is None
@@ -296,9 +298,14 @@ def serve(handler):
     return srv
 
 
-def run_status(home, port, state="active", now=None):
+def run_status(home, port, state="active", now=None, conf=None, spam=None):
     env = dict(os.environ, HAVORA_HOME=str(home), HAVORA_DMS_URL=f"http://127.0.0.1:{port}",
-               HAVORA_DMS_UNIT_STATE=state)
+               HAVORA_DMS_UNIT_STATE=state, HAVORA_DMS_SYNC_CONFIG=str(home / "keine-sync.json"))
+    if conf is not None:
+        (home / "sync.json").write_text(json.dumps(conf))
+        env["HAVORA_DMS_SYNC_CONFIG"] = str(home / "sync.json")
+    if spam is not None:
+        env["HAVORA_DMS_SPAM_RESULT"] = spam
     if now:
         env["HAVORA_DMS_NOW"] = str(now)
     out = subprocess.run([str(MODULE / "bin/status")], capture_output=True, text=True, env=env, check=True).stdout
@@ -404,7 +411,8 @@ def test_sync_creates_and_reuses(fakes):
     assert "mail device-password belege@muster.de --name Dokumentenarchiv (Belegabruf)" in log
     spec = json.loads((tmp / "spec.json").read_text())
     assert spec["mailbox"]["password"].startswith("geraet-") and spec["mailbox"]["imap_port"] == 4993
-    assert spec["mailbox"]["junk_folder"] == "Junk Mail"
+    assert "junk_folder" not in spec["mailbox"]
+    assert "samba-tool group add havora-dms-belege" in log
     assert spec["user_groups"] == ["havora-dms-users"] and spec["admin_group"] == "havora-dms-admins"
     stored = json.loads((home / ".sync/mailbox.json").read_text())
     assert stored["password"] == spec["mailbox"]["password"]
@@ -448,3 +456,33 @@ def test_setup_script_syntax():
     # Nutzergruppen dürfen keine Dokumente löschen
     assert '"delete"' not in text.split("OWN_OBJECTS")[0]
     assert "MailRule.MailAction.TAG" in text
+    # Spamordner wird nicht übernommen, die Regel früherer Fassungen entfernt
+    assert "Spamverdacht" not in text and "filter(account=account, name=RULE_SPAM_NAME).delete()" in text
+    assert 'rules = [(RULE_NAME, "INBOX", 0, None)]' in text
+
+
+def test_status_spam_folder(tmp_path):
+    import datetime
+    srv = serve(Login)
+    (tmp_path / "consume").mkdir()
+    write_state(tmp_path, time=datetime.datetime.now(datetime.timezone.utc).isoformat(), ok=True,
+                mailbox={"address": "belege@muster.de", "note": "Geräte-Passwort vorhanden"})
+    conf = json.loads(render("sync.json.j2"))
+    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="0")
+    assert lines[1].startswith('0 "Dokumentenarchiv Eingang" waiting=0|stuck=0|spam_unseen=0 '), lines
+    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="3")
+    assert lines[1].startswith('1 "Dokumentenarchiv Eingang" waiting=0|stuck=0|spam_unseen=3 '), lines
+    assert "3 ungelesene Mail(s) älter als 7 Tage im Spamordner von belege@muster.de" in lines[1]
+    assert "havora-dms-belege" in lines[1]
+    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="fehler:keine Verbindung")
+    assert lines[1].startswith('0 "Dokumentenarchiv Eingang"') and "nicht prüfbar (keine Verbindung)" in lines[1]
+    # ohne Belegpostfach keine Prüfung
+    lines = run_status(tmp_path, srv.server_port, conf=dict(conf, mailbox=None), spam="3")
+    assert "Spamordner" not in lines[1]
+    srv.shutdown()
+
+
+def test_schema_mail_import():
+    dms = defaults(SCHEMA["properties"]["dms"])
+    assert dms["mail_import"]["reviewers_group"] == "havora-dms-belege"
+    assert dms["mail_import"]["spam_review_days"] == 7

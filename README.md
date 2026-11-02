@@ -38,7 +38,7 @@ dms:
     user_groups: [havora-dms-users]  # dürfen sich anmelden: ansehen, hochladen, Metadaten bearbeiten, nicht löschen
     admin_group: havora-dms-admins   # Superuser in Paperless (alles, auch löschen und Mailkonten)
   ocr: {languages: [deu, eng]}       # deu, eng, fra, ita, spa (im Image)
-  mail_import: {enabled: true, address: belege}   # nur mit havora-mail
+  mail_import: {enabled: true, address: belege, reviewers_group: havora-dms-belege, spam_review_days: 7}   # nur mit havora-mail
   office: {enabled: false}           # Tika und Gotenberg: Office-Dateien und Mails als PDF, ~1 GB RAM
   workers: {tasks: 1, threads: 2}    # gleichzeitige Dokumente, Threads der OCR
   trash_days: 30                     # Papierkorb, danach endgültig gelöscht (Snapshots/Backup bleiben)
@@ -60,7 +60,7 @@ Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
 ## Eingänge
 
 - **Eingangsordner** `/srv/hv/dms/consume` (Dataset `dms/consume`): Dateien (PDF, Bilder; mit `office` auch Office-Dateien und `.eml`) werden übernommen und danach aus dem Ordner gelöscht. Unterordner werden mit übernommen. Schreiben darf root bzw. wer auf dem Server dorthin kopiert; ein Netzlaufwerk für Scanner (SMB) gibt es noch nicht (ADR 0029, offen).
-- **Belegpostfach** (mit havora-mail, `dms.mail_import`): Der Abgleich legt im AD das Dienstkonto `havora-<adresse>` mit `<adresse>@<domain>` an (Zufallspasswort, läuft nicht ab), holt mit `havora-mail device-password` ein Geräte-Passwort und trägt in Paperless das Mailkonto „Belegpostfach (Havora)“ (IMAPS über `mail.<domain>:4993` von 127.0.0.1) und die Regel „Belegpostfach: Anhänge übernehmen“ ein: Posteingang, Mails der letzten 30 Tage, nur Anhänge, Titel aus dem Dateinamen; eine zweite Regel holt Anhänge aus dem Spamordner („Junk Mail“) mit dem Tag „Spamverdacht“ zur Prüfung (im E2E landete die Mail eines unbekannten Absenders dort). Die Mail bleibt im Postfach und bekommt das IMAP-Schlüsselwort `havora-dms` (Nachweis des Eingangs; wird nicht zweimal übernommen). Paperless fragt alle 10 Minuten ab.
+- **Belegpostfach** (mit havora-mail, `dms.mail_import`): Der Abgleich legt im AD das Dienstkonto `havora-<adresse>` mit `<adresse>@<domain>` an (Zufallspasswort, läuft nicht ab), holt mit `havora-mail device-password` ein Geräte-Passwort und trägt in Paperless das Mailkonto „Belegpostfach (Havora)“ (IMAPS über `mail.<domain>:4993` von 127.0.0.1) und die Regel „Belegpostfach: Anhänge übernehmen“ ein: Posteingang, Mails der letzten 30 Tage, nur Anhänge, Titel aus dem Dateinamen. **Der Spamordner wird nicht übernommen** (Entscheidung Thorsten 2026-11-02): Ihn prüfen Verantwortliche aus der AD-Gruppe `dms.mail_import.reviewers_group` (Standard `havora-dms-belege`, legt der Abgleich an) regelmäßig und verschieben echte Belege in den Posteingang. `havora status` (Dienst „Dokumentenarchiv Eingang“) warnt, wenn dort ungelesene Mails älter als `dms.mail_import.spam_review_days` (Standard 7) liegen; gelesen heißt gesichtet. Eine Regel „Spamordner“ früherer Fassungen entfernt der Abgleich. Die Mail bleibt im Postfach und bekommt das IMAP-Schlüsselwort `havora-dms` (Nachweis des Eingangs; wird nicht zweimal übernommen). Paperless fragt alle 10 Minuten ab.
   - Das Geräte-Passwort liegt nur unter `/srv/hv/dms/.sync/mailbox.json` (0600 root, verschlüsseltes Dataset) und in der Datenbank von Paperless. Weist Stalwart es ab (z. B. im Webmailer gelöscht), legt der nächste Abgleich ein neues an.
   - Ein Lieferant, ein Scanner mit „Scan to Mail“ oder Mitarbeitende leiten Belege an `belege@<domain>` weiter.
 - **Hochladen** in der Oberfläche (Ziehen und Ablegen) oder über die API.
@@ -110,6 +110,10 @@ tests/vm/run-e2e.sh <ziel> [--keep]        # als root auf dem Proxmox der Sandbo
 
 ## Offen
 
-Siehe ADR 0029 (Abschnitt „Offen“): Netzlaufwerk für Scanner (SMB), Eingang aus einer OpenCloud-Freigabe, Geräte-Passwort nur für IMAP, logische Sicherung (Export) als Timer, Prüfsummen der Originale.
+Folgeaufgaben:
+- **Freigabe des Belegpostfachs für `havora-dms-belege` (havora-mail):** havora-mail kennt bisher nur Gruppen mit `mail` als gemeinsame Postfächer (Gruppenkonto, „Shared Folders/<gruppe>“). Das Belegpostfach ist ein Nutzerkonto, weil Paperless sich per IMAP mit Geräte-Passwort anmelden muss; ein Gruppenkonto kann das nicht. Nötig ist eine Freigabe eines Postfachs für eine AD-Gruppe (JMAP `shareWith` am Mailbox-Objekt, wie beim Firmenadressbuch) über eine Schnittstelle von havora-mail (z. B. `mail_shares` im Modulvertrag oder `havora-mail share`). Bis dahin bindet ein Verantwortlicher das Postfach mit einem eigenen Geräte-Passwort für `belege@` ein (`havora-mail device-password belege@<domain>`).
+- **Scanner per SMB („Scan to Folder“):** eigenes Modul (Entscheidung 2026-11-02), nicht hier.
+
+Weiter offen (ADR 0029): Eingang aus einer OpenCloud-Freigabe, Geräte-Passwort nur für IMAP, logische Sicherung (Export) als Timer, Prüfsummen der Originale.
 
 Lizenz: AGPL-3.0-or-later (eigener Code); Paperless-ngx GPL-3.0 (Image unverändert).
