@@ -1,3 +1,16 @@
+havora-dms (0.1.1) unstable; urgency=medium
+
+  * Valkey aus havora-valkey (DB-Aufteilung, ADR 0030): Modul valkey in
+    requires, damit havora apply Valkey vor Paperless einrichtet (sonst
+    „Connection refused“ beim ersten Start); Depends havora-valkey
+    (>= 0.1.0) und havora-postgres (>= 0.4.0) statt havora-db, havora-core
+    (>= 0.33.0). Unit-Test: genutzte gemeinsame Dienste stehen in requires.
+  * E2E auf havora-valkey (Dienstnutzer hv-valkey, Container havora-valkey,
+    Dataset valkey/data) und havora-postgres; Pakete standardmäßig aus
+    havora-testing.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 03 Nov 2026 12:00:00 +0100
+
 havora-dms (0.1.0) unstable; urgency=medium
 
   * Erste Fassung: Dokumentenarchiv auf Basis von Paperless-ngx 3.4

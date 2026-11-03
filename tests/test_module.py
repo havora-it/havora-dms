@@ -104,7 +104,7 @@ RULES = ("Notify=healthy", "HealthOnFailure=kill", "Restart=on-failure", "Restar
 # --- Vertrag und Schema -----------------------------------------------------
 def test_module_contract():
     assert META["name"] == "dms" and META["package"] == "havora-dms" and META["tier"] == "optional"
-    assert META["user"] == "hv-dms" and META["requires"] == ["host", "identity", "proxy", "db"]
+    assert META["user"] == "hv-dms" and META["requires"] == ["host", "identity", "proxy", "db", "valkey"]
     datasets = {d["name"]: d.get("properties", {}) for d in META["datasets"]}
     assert datasets == {"dms": {}, "dms/data": {}, "dms/media": {"recordsize": "1M"}, "dms/consume": {}}
     assert META["databases"] == ["paperless"] and META["valkey"] == {"patterns": ["/0.celery.pidbox"]}
@@ -122,6 +122,28 @@ def test_module_contract():
     assert files["paperless.env.j2"]["mode"] == "0600" and files["paperless.env.j2"]["owner"] == "hv-dms"
     assert files["paperless.env.j2"]["restart"] is True
     assert files["sync.json.j2"]["dest"] == "/etc/havora/dms-sync.json"
+
+
+def test_requires_shared_services():
+    """Genutzte gemeinsame Dienste stehen in requires (wie validate in
+    havora-core >= 0.33.0): sonst richtet apply PostgreSQL bzw. Valkey evtl.
+    erst nach dms ein und Paperless startet ohne Broker."""
+    engines = {"postgres": "db", "mariadb": "mariadb"}
+    for entry in META.get("databases", []):
+        engine = entry.get("engine", "postgres") if isinstance(entry, dict) else "postgres"
+        assert engines[engine] in META["requires"], entry
+    if "valkey" in META:
+        assert "valkey" in META["requires"]
+
+
+def test_debian_depends_shared_services():
+    """Pakete der Module aus requires (Modul db = Paket havora-postgres) und
+    havora-core mit dem Vertrag aus der DB-Aufteilung."""
+    control = (ROOT / "debian" / "control").read_text()
+    depends = re.search(r"^Depends:(.*(?:\n .*)*)", control, re.M).group(1)
+    assert "havora-postgres (>= 0.4.0)" in depends and "havora-valkey (>= 0.1.0)" in depends
+    assert "havora-core (>= 0.33.0)" in depends
+    assert "havora-db" not in depends
 
 
 def test_schema_defaults():

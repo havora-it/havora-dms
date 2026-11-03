@@ -14,16 +14,18 @@ sh tests/lint.sh
 python3 -m pytest -q -p no:cacheprovider tests
 dpkg-buildpackage -us -uc -b >/dev/null
 lintian --fail-on error,warning ../havora-dms_*.deb
-# Platzhalter für havora-core, havora-host, havora-db (eigene Repos) und
+# Platzhalter für havora-core, havora-host, havora-postgres, havora-valkey
+# (eigene Repos) und
 # podman (der Installationstest startet keinen Container). Version ist die
 # Mindestversion aus debian/control
-for p in havora-core havora-host havora-db podman; do
+for p in havora-core havora-host havora-postgres havora-valkey podman; do
 	v=$(sed -n "s/.*$p (>= \([^)]*\)).*/\1/p" debian/control | head -n1)
 	mkdir -p /tmp/$p/DEBIAN
 	printf "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: Test <test@example.org>\nDescription: Platzhalter\n" $p "${v:-0.0.0}" > /tmp/$p/DEBIAN/control
 	dpkg-deb -b /tmp/$p /tmp/$p.deb >/dev/null
 done
-DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb /tmp/havora-db.deb /tmp/podman.deb >/dev/null
+DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb /tmp/havora-postgres.deb \
+	/tmp/havora-valkey.deb /tmp/podman.deb >/dev/null
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-dms_*.deb >/dev/null
 for f in module.yaml schema.json crowdsec/hub.txt quadlet/havora-dms-paperless.container \
 	quadlet/havora-dms-tika.container quadlet/havora-dms-gotenberg.container templates/paperless.env.j2 \

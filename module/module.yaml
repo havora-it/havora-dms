@@ -3,8 +3,8 @@
 # Rootless im Container havora-dms-paperless des Dienstnutzers hv-dms,
 # öffentlich unter dms.<domain> über havora-proxy. Anmeldung nur per SSO
 # (OIDC über Authelia aus havora-identity, 2FA Pflicht, nur Mitglieder der
-# AD-Gruppen aus dms.access). Datenbank im gemeinsamen PostgreSQL, Broker im
-# gemeinsamen Valkey (havora-db). Eingänge: Eingangsordner und, mit
+# AD-Gruppen aus dms.access). Datenbank im gemeinsamen PostgreSQL
+# (havora-postgres), Broker im gemeinsamen Valkey (havora-valkey). Eingänge: Eingangsordner und, mit
 # havora-mail, das Postfach belege@<domain> (Abruf per IMAP).
 name: dms
 package: havora-dms
@@ -24,8 +24,10 @@ datasets:
   # gelöscht (Original liegt dann unter media)
   - name: dms/consume
 # identity: Authelia (SSO), AD-Gruppen, Dienstpostfach; proxy:
-# dms.<domain>; db: PostgreSQL und Valkey
-requires: [host, identity, proxy, db]
+# dms.<domain>; db: PostgreSQL (havora-postgres); valkey: Broker
+# (havora-valkey). Beide vor dms einrichten, sonst startet Paperless ohne
+# Valkey (havora-core >= 0.33.0 warnt bei fehlendem Eintrag)
+requires: [host, identity, proxy, db, valkey]
 hostnames: [dms]
 oidc_clients:
   # Secret oidc_dms; Callback von django-allauth (Anbieter-ID authelia)
@@ -39,7 +41,7 @@ oidc_clients:
 databases: [paperless]
 # Broker (Celery) und Cache im gemeinsamen Valkey, Präfix dms:. Celery
 # abonniert seinen Steuerkanal per PSUBSCRIBE, Valkey verlangt das Muster
-# im ACL wörtlich (havora-core >= 0.22.0)
+# im ACL wörtlich
 valkey:
   patterns: [/0.celery.pidbox]
 secrets:

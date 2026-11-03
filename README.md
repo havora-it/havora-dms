@@ -18,8 +18,8 @@ Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `hav
 | Daten von Paperless (Suchindex, Klassifikator, Logs) | `<pool>/hv/dms/data` |
 | Originale, Archiv-PDFs (PDF/A), Vorschauen | `<pool>/hv/dms/media` (recordsize 1M) |
 | Eingangsordner | `<pool>/hv/dms/consume` |
-| Datenbank `paperless` im gemeinsamen PostgreSQL | havora-db (`databases`) |
-| Broker und Cache (Celery) im gemeinsamen Valkey, Präfix `dms:` | havora-db ≥ 0.3.0 (`valkey`, havora-core ≥ 0.22.0) |
+| Datenbank `paperless` im gemeinsamen PostgreSQL | havora-postgres ≥ 0.4.0 (`databases`, Modul `db`) |
+| Broker und Cache (Celery) im gemeinsamen Valkey, Präfix `dms:` | havora-valkey ≥ 0.1.0 (`valkey`, Modul `valkey`) |
 | OIDC-Client `dms` bei Authelia, Zugang nur für die Gruppen aus `dms.access` | havora-identity (`oidc_clients`, `allowed_groups`) |
 | Umgebung mit Secrets (Datenbank, Valkey, SSO, SMTP) | `/srv/hv/dms/paperless.env` (0600 `hv-dms`) |
 | Adresse `dms.<domain>`, `/admin` (Django) nur intern | `/etc/havora/proxy.d/dms.caddy` |
@@ -104,7 +104,7 @@ Siehe PR-Bericht bzw. E2E (`tests/vm/run-e2e.sh`, Abschnitt „Messwerte“).
 
 ```
 tests/run-in-container.sh                  # Lint, pytest, Paketbau, lintian, Installationstest (SUITE=trixie)
-tests/vm/eingabe.sh <arbeitsbereich> <ziel> # Pakete bauen (havora-dms, havora-core, havora-db), Testdateien
+tests/vm/eingabe.sh <arbeitsbereich> <ziel> # Pakete bauen (havora-dms, auf Wunsch havora-core, -postgres, -valkey), Testdateien
 tests/vm/run-e2e.sh <ziel> [--keep]        # als root auf dem Proxmox der Sandbox (VMID 9286)
 ```
 
