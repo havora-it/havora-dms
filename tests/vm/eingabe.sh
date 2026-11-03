@@ -1,16 +1,17 @@
 #!/bin/sh
 # Eingabe für tests/vm/run-e2e.sh zusammenstellen (lokal, mit podman):
 # Pakete, die noch nicht in havora-testing sind, aus den Repos bauen
-# (debian:trixie): havora-core, havora-db und dieses Repo; alle anderen
-# Pakete kommen auf dem Testserver aus havora-testing (apt). Dazu die
+# (debian:trixie): dieses Repo und auf Wunsch havora-core, havora-postgres
+# (Repo freehold-db), havora-valkey; alle anderen Pakete kommen auf dem Testserver aus havora-testing (apt). Dazu die
 # Testdateien der anderen Repos.
 #
 # Aufruf: eingabe.sh <arbeitsbereich> <ziel>
-#   <arbeitsbereich>: Verzeichnis mit freehold-core, -db, -proxy, -identity,
+#   <arbeitsbereich>: Verzeichnis mit freehold-core, -db, -valkey, -proxy, -identity,
 #     -crowdsec, -mail, -turn und -vm (Git-Repos)
 #   REF (Standard origin/main): Stand der Testdateien
-#   REF_CORE, REF_DB: Stand für die gebauten Pakete (Standard origin/main);
-#     BUILD="core db" (Standard): welche Pakete außer havora-dms gebaut werden
+#   REF_CORE, REF_DB, REF_VALKEY: Stand für die gebauten Pakete (Standard
+#     origin/main); BUILD="core db valkey": welche Pakete außer havora-dms
+#     gebaut werden (Standard leer: alle aus havora-testing)
 set -eu
 ws=$(cd "$1" && pwd)
 mkdir -p "$2"
@@ -40,7 +41,7 @@ export_ref() {
 	echo "$work/src-$(basename "$1")"
 }
 
-for b in ${BUILD-core db}; do
+for b in ${BUILD-}; do
 	r=$(echo "REF_$b" | tr '[:lower:]' '[:upper:]')
 	rb=origin/main
 	eval "rb=\${$r:-origin/main}"

@@ -1,13 +1,13 @@
 #!/bin/sh
 # Nur E2E (tests/vm/run-e2e.sh): Images, die freehold-images noch nicht
-# veröffentlicht hat (havora-db/valkey, havora-dms/paperless, -tika,
+# veröffentlicht hat (havora-valkey/valkey, havora-dms/paperless, -tika,
 # -gotenberg), liegen unsigniert in der Test-Registry unter dms-e2e/….
 # Podman zieht sie dort statt unter dem kanonischen Namen; erzwingt
 # policy.json Signaturen, gilt für genau diese eine Ausnahme.
 # Ohne Argument: nichts tun (Images aus freehold-images).
 set -eu
 [ "${1:-}" = override ] || exit 0
-images="havora-db/valkey havora-dms/paperless havora-dms/tika havora-dms/gotenberg"
+images="havora-valkey/valkey havora-dms/paperless havora-dms/tika havora-dms/gotenberg"
 {
 	echo "# Nur E2E havora-dms: unveröffentlichte Images aus der Test-Registry"
 	for i in $images; do

@@ -3,7 +3,7 @@
 # shellcheck disable=SC2029,SC2086
 # E2E havora-dms auf dem Proxmox der Sandbox (als root dort): frische VM mit
 # bashclub OS aus der ISO, Minimalausstattung (identity, proxy, firewall,
-# crowdsec, vault, antivirus) plus db, mail und dms. Pakete aus
+# crowdsec, vault, antivirus) plus postgres, valkey, mail und dms. Pakete aus
 # havora-testing (apt über den apt-Cache), dazu die gebauten aus <eingabe>
 # (havora-dms und was noch nicht veröffentlicht ist). Geprüft: Einrichtung
 # in einem apply, Anmeldung per SSO mit TOTP, Nicht-Mitglied abgewiesen,
@@ -29,7 +29,7 @@ infra=10.91.0.20
 domain=e2e.example.org
 havora_apt=${HAVORA_APT:-http://192.168.221.6:8080/pulp/content/havora/testing}
 apt_proxy=${APT_PROXY:-http://10.91.0.20:3142}
-packages="havora-host havora-firewall havora-crowdsec havora-identity havora-proxy havora-vault havora-antivirus havora-db havora-mail havora-dms"
+packages="havora-host havora-firewall havora-crowdsec havora-identity havora-proxy havora-vault havora-antivirus havora-postgres havora-valkey havora-mail havora-dms"
 failed=0
 out=/tmp/e2e-dms-$vmid
 : >"$out-messung.txt"
@@ -104,14 +104,14 @@ if [ -z "${SKIP_SETUP:-}" ]; then
 		sut_long "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -qq -y $packages /root/e2e/*.deb"
 	sut "dpkg-query -W 'havora-*' 'crowdsec*' 'bashclub-*' podman" | sed 's/^/       Stand: /'
 	check "Test-Images havora-proxy/caddy (caddy-l4), havora-turn/coturn" sut "sh /root/e2e/turn-images.sh override"
-	check "Test-Images havora-db/valkey, havora-dms/* (${IMAGES:-veröffentlicht})" sut "sh /root/e2e/images.sh ${IMAGES:-}"
+	check "Test-Images havora-valkey/valkey, havora-dms/* (${IMAGES:-veröffentlicht})" sut "sh /root/e2e/images.sh ${IMAGES:-}"
 	[ "$failed" -eq 0 ] || { echo "== Abbruch: Aufbau gescheitert ($failed Fehler)"; exit 1; }
 fi
 
 echo "== Einrichtung in einem apply"
 check "havora validate (ohne FEHLER)" sh -c "ssh $ssh_opts root@$ip 'havora validate' 2>&1 | tee /dev/stderr | grep -q '^OK'"
 ssh $ssh_opts "root@$ip" "havora validate" 2>&1 | grep -E '^(WARNUNG|HINWEIS)' | sed 's/^/       validate: /'
-[ -z "${SKIP_SETUP:-}" ] && check "havora apply -n: paperless.env ohne Inhalt, Quadlets, Valkey" sut "havora apply -n >/tmp/plan.txt; grep -q 'paperless.env: neu, 0600 hv-dms (enthält Secrets' /tmp/plan.txt && grep -q 'havora-dms-paperless.container' /tmp/plan.txt && grep -q 'havora-db-valkey.container' /tmp/plan.txt && ! grep -q 'PAPERLESS_DBPASS=' /tmp/plan.txt"
+[ -z "${SKIP_SETUP:-}" ] && check "havora apply -n: paperless.env ohne Inhalt, Quadlets, Valkey" sut "havora apply -n >/tmp/plan.txt; grep -q 'paperless.env: neu, 0600 hv-dms (enthält Secrets' /tmp/plan.txt && grep -q 'havora-dms-paperless.container' /tmp/plan.txt && grep -q 'havora-valkey.container' /tmp/plan.txt && ! grep -q 'PAPERLESS_DBPASS=' /tmp/plan.txt"
 t0=$(date +%s)
 check "havora apply (ein Lauf)" sut_long "havora apply >/root/apply.txt 2>&1; rc=\$?; grep -v '^  ' /root/apply.txt | tail -8; test \$rc = 0"
 echo "MESSUNG Dauer des ersten apply (mit Image-Download Paperless ~2,5 GB): $(($(date +%s) - t0)) s" >>"$out-messung.txt"
@@ -125,10 +125,10 @@ check "Mail: Soll-Records per RFC 2136 in Knot (Testaufbau)" mail_loc dns-publis
 sut "havora-mail dns --check >/dev/null 2>&1; systemctl start havora-mail-addressbook.service >/dev/null 2>&1"
 
 echo "== Dokumentenarchiv: Aufbau"
-check "Datasets dms/data, dms/media (1M), dms/consume, db/valkey; Eigentümer hv-dms" sut "zfs get -H -o value recordsize rpool/hv/dms/media | grep -qx 1M && zfs list rpool/hv/dms/data rpool/hv/dms/consume rpool/hv/db/valkey >/dev/null && test \$(stat -c %U /srv/hv/dms/media/documents) = hv-dms"
+check "Datasets dms/data, dms/media (1M), dms/consume, valkey; Eigentümer hv-dms" sut "zfs get -H -o value recordsize rpool/hv/dms/media | grep -qx 1M && zfs list rpool/hv/dms/data rpool/hv/dms/consume rpool/hv/valkey/data >/dev/null && test \$(stat -c %U /srv/hv/dms/media/documents) = hv-dms"
 check "Umgebung 0600 hv-dms; Port 8010 nur auf 127.0.0.1, von außen zu" sut "test \"\$(stat -c '%a %U' /srv/hv/dms/paperless.env)\" = '600 hv-dms' && ss -Htln | awk '{print \$4}' | grep -E ':8010\$' | tr '\\n' ' ' | grep -qx '127.0.0.1:8010 ' && ! ip netns exec extern timeout 3 bash -c '</dev/tcp/192.0.2.1/8010'"
-as_db="runuser -u hv-db -- env XDG_RUNTIME_DIR=/run/user/\$(id -u hv-db) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u hv-db)/bus"
-vk="$as_db podman exec havora-db-valkey env -u REDISCLI_AUTH valkey-cli -h 127.0.0.1 --user dms --pass \"\$(cat /var/lib/havora/secrets/valkey_dms)\" --no-auth-warning"
+as_valkey="runuser -u hv-valkey -- env XDG_RUNTIME_DIR=/run/user/\$(id -u hv-valkey) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u hv-valkey)/bus"
+vk="$as_valkey podman exec havora-valkey env -u REDISCLI_AUTH valkey-cli -h 127.0.0.1 --user dms --pass \"\$(cat /var/lib/havora/secrets/valkey_dms)\" --no-auth-warning"
 check "Valkey: Nutzer dms nur mit Präfix dms:, ohne FLUSHALL; Port 6379 nur lokal" sut "$vk get fremd:x | grep -q NOPERM && $vk flushall | grep -q NOPERM && ss -Htln | awk '{print \$4}' | grep -E ':6379\$' | tr '\\n' ' ' | grep -qx '127.0.0.1:6379 '"
 check "Paperless: Broker im Valkey mit Präfix (Schlüssel dms:*)" sut "$vk --scan --pattern 'dms:*' | grep -q '^dms:'"
 check "OIDC-Client dms in Authelia nur für havora-dms-users/-admins, 2FA" sut "grep -q 'client_id: dms' /srv/hv/identity/authelia/configuration.yml && grep -A6 'havora_dms:' /srv/hv/identity/authelia/configuration.yml | grep -q 'policy: two_factor' && grep -A8 'havora_dms:' /srv/hv/identity/authelia/configuration.yml | grep -q 'group:havora-dms-users'"

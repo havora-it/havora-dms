@@ -1,6 +1,6 @@
 # E2E havora-dms (tests/vm/run-e2e.sh): Minimalausstattung (identity,
-# proxy, firewall, crowdsec, vault, antivirus) plus db, mail und dms. ACME über
-# Pebble mit DNS-01 per RFC 2136 gegen Knot (beide auf dem Testserver, aus
+# proxy, firewall, crowdsec, vault, antivirus) plus postgres, valkey, mail
+# und dms. ACME über Pebble mit DNS-01 per RFC 2136 gegen Knot (beide auf dem Testserver, aus
 # freehold-proxy/tests/vm/checks.sh), Test-SMTP auf wg0 als Smarthost von
 # Stalwart.
 schema_version: 1
