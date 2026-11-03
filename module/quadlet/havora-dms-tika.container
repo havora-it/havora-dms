@@ -1,0 +1,35 @@
+# Text aus Office-Dokumenten und Mails (Apache Tika) für Paperless-ngx, nur
+# mit dms.office.enabled. Nur auf 127.0.0.1:8011.
+[Unit]
+Description=Havora: Dokumentenarchiv – Texterkennung Office (Apache Tika)
+After=network-online.target
+
+[Container]
+Image=registry.havora-it.de/havora-dms/tika:3.3
+ContainerName=havora-dms-tika
+PublishPort=127.0.0.1:8011:9998/tcp
+ReadOnly=true
+Tmpfs=/tmp
+NoNewPrivileges=true
+DropCapability=all
+LogDriver=journald
+LogOpt=tag=tika
+# Das Image hat weder curl noch wget: HTTP über /dev/tcp der bash
+HealthCmd=bash -c 'exec 3<>/dev/tcp/127.0.0.1/9998 && printf "GET /version HTTP/1.0\r\n\r\n" >&3 && grep -q "Apache Tika" <&3'
+HealthInterval=30s
+HealthTimeout=10s
+HealthStartPeriod=120s
+HealthRetries=3
+Notify=healthy
+HealthOnFailure=kill
+AutoUpdate=registry
+
+[Service]
+Restart=on-failure
+RestartSec=10s
+TimeoutStartSec=600
+MemoryHigh=640M
+MemoryMax=768M
+
+[Install]
+WantedBy=default.target

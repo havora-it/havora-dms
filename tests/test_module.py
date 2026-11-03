@@ -1,0 +1,510 @@
+"""Modul dms: Vertrag, Schema, Templates, Quadlets, Status und Abgleich.
+
+Rendert wie havora-core (Jinja2, StrictUndefined, gleiche Globals und
+Filter), aber ohne dessen Paket: Die CI darf das private freehold-core nicht
+lesen. Gegen das echte havora-core rendert tests/render.py (lokal).
+"""
+import configparser
+import copy
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import jinja2
+import jsonschema
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+MODULE = ROOT / "module"
+META = yaml.safe_load((MODULE / "module.yaml").read_text())
+SCHEMA = json.loads((MODULE / "schema.json").read_text())
+SMTP = {"host": "smtp.example.net", "encryption": "starttls", "username": "sso@muster.de",
+        "password": "secret:smtp_password", "sender": "Kanzlei <sso@muster.de>"}
+
+
+def defaults(schema, value=None):
+    """Standardwerte des Abschnitts dms wie havora-core (apply_defaults, vereinfacht)."""
+    value = {} if value is None else copy.deepcopy(value)
+    for key, sub in schema.get("properties", {}).items():
+        if key not in value and "default" in sub:
+            value[key] = copy.deepcopy(sub["default"])
+        if isinstance(value.get(key), dict) and "properties" in sub:
+            value[key] = defaults(sub, value[key])
+    return value
+
+
+def config(dms=None, mail=True, crowdsec=True):
+    c = {
+        "customer": {"id": "muster", "name": "Muster & Söhne", "timezone": "Europe/Berlin"},
+        "domain": {"primary": "muster.de", "hostnames": {}},
+        "access": {"wireguard": {"address": "10.77.0.1/24"}, "internal_networks": ["192.168.10.0/24"]},
+        "identity": {"realm": "ad.muster.de"},
+        "smtp": SMTP,
+        "dms": defaults(SCHEMA["properties"]["dms"], dms or {}),
+    }
+    if mail:
+        c["mail"] = {}
+    if crowdsec:
+        c["crowdsec"] = {}
+    return c
+
+
+def smtp_helper(cfg):
+    """Wie smtp() aus havora-core 0.13.2: mit havora-mail über Stalwart."""
+    def smtp(name=None):
+        primary = cfg["domain"]["primary"]
+        if "mail" in cfg:
+            return {"local": True, "host": f"mail.{primary}", "port": 4587, "encryption": "starttls",
+                    "username": f"havora-smtp-dms@{primary}", "password": "geheim-smtp",
+                    "sender": f"Dokumentenarchiv <noreply@{primary}>"}
+        return {"local": False, "host": SMTP["host"], "port": 587, "encryption": SMTP["encryption"],
+                "username": SMTP["username"], "password": "geheim-relay", "sender": SMTP["sender"]}
+    return smtp
+
+
+def render(name, quadlet=False, cfg=None):
+    cfg = cfg or config()
+    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(MODULE / ("quadlet" if quadlet else "templates"))),
+                             undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
+    env.filters["network"] = lambda v: str(ipaddress.ip_interface(v).network)
+    env.globals.update(
+        config=cfg, module=META, home="/srv/hv/dms", secret=lambda n: f"geheim-{n}",
+        hostname=lambda n: cfg["domain"]["hostnames"].get(n, f"{n}.{cfg['domain']['primary']}"),
+        database=lambda name=None: {"name": "paperless", "user": "paperless", "password": "geheim-db_paperless",
+                                    "host": "127.0.0.1", "port": 5432},
+        valkey=lambda: {"user": "dms", "password": "geheim-valkey_dms", "prefix": "dms:", "host": "127.0.0.1",
+                        "port": 6379, "patterns": ["/0.celery.pidbox"],
+                        "url": "redis://dms:geheim-valkey_dms@127.0.0.1:6379/0"},
+        smtp=smtp_helper(cfg))
+    return env.get_template(name).render()
+
+
+def parse(text):
+    p = configparser.ConfigParser(strict=False, interpolation=None)
+    p.optionxform = str
+    p.read_string(text)
+    return p
+
+
+def env_lines(text):
+    return dict(line.split("=", 1) for line in text.splitlines() if line and not line.startswith("#"))
+
+
+RULES = ("Notify=healthy", "HealthOnFailure=kill", "Restart=on-failure", "RestartSec=10s", "MemoryHigh=",
+         "MemoryMax=", "HealthCmd=", "AutoUpdate=registry", "LogDriver=journald")
+
+
+# --- Vertrag und Schema -----------------------------------------------------
+def test_module_contract():
+    assert META["name"] == "dms" and META["package"] == "havora-dms" and META["tier"] == "optional"
+    assert META["user"] == "hv-dms" and META["requires"] == ["host", "identity", "proxy", "db", "valkey"]
+    datasets = {d["name"]: d.get("properties", {}) for d in META["datasets"]}
+    assert datasets == {"dms": {}, "dms/data": {}, "dms/media": {"recordsize": "1M"}, "dms/consume": {}}
+    assert META["databases"] == ["paperless"] and META["valkey"] == {"patterns": ["/0.celery.pidbox"]}
+    assert META["hostnames"] == ["dms"]
+    (client,) = META["oidc_clients"]
+    assert client["id"] == "dms" and client["scopes"] == ["openid", "profile", "email", "groups"]
+    assert client["redirect_uris"] == ["https://{{ hostname('dms') }}/accounts/oidc/authelia/login/callback/"]
+    assert "user_groups" in client["allowed_groups"] and "admin_group" in client["allowed_groups"]
+    assert {e["template"] for e in META["files"]} == {p.name for p in (MODULE / "templates").iterdir()}
+    assert {q["file"] for q in META["quadlets"]} == {p.name for p in (MODULE / "quadlet").iterdir()}
+    assert META["enable"] == ["havora-dms-sync.timer"]
+    for name in ("bin/status", "bin/sync", "bin/branding"):
+        assert os.access(MODULE / name, os.X_OK), name
+    files = {e["template"]: e for e in META["files"]}
+    assert files["paperless.env.j2"]["mode"] == "0600" and files["paperless.env.j2"]["owner"] == "hv-dms"
+    assert files["paperless.env.j2"]["restart"] is True
+    assert files["sync.json.j2"]["dest"] == "/etc/havora/dms-sync.json"
+
+
+def test_requires_shared_services():
+    """Genutzte gemeinsame Dienste stehen in requires (wie validate in
+    havora-core >= 0.33.0): sonst richtet apply PostgreSQL bzw. Valkey evtl.
+    erst nach dms ein und Paperless startet ohne Broker."""
+    engines = {"postgres": "db", "mariadb": "mariadb"}
+    for entry in META.get("databases", []):
+        engine = entry.get("engine", "postgres") if isinstance(entry, dict) else "postgres"
+        assert engines[engine] in META["requires"], entry
+    if "valkey" in META:
+        assert "valkey" in META["requires"]
+
+
+def test_debian_depends_shared_services():
+    """Pakete der Module aus requires (Modul db = Paket havora-postgres) und
+    havora-core mit dem Vertrag aus der DB-Aufteilung."""
+    control = (ROOT / "debian" / "control").read_text()
+    depends = re.search(r"^Depends:(.*(?:\n .*)*)", control, re.M).group(1)
+    assert "havora-postgres (>= 0.4.0)" in depends and "havora-valkey (>= 0.1.0)" in depends
+    assert "havora-core (>= 0.33.0)" in depends
+    assert "havora-db" not in depends
+
+
+def test_schema_defaults():
+    jsonschema.Draft202012Validator.check_schema(SCHEMA)
+    dms = defaults(SCHEMA["properties"]["dms"])
+    assert dms["access"] == {"user_groups": ["havora-dms-users"], "admin_group": "havora-dms-admins"}
+    assert dms["ocr"]["languages"] == ["deu", "eng"]
+    assert dms["mail_import"] == {"enabled": True, "address": "belege", "reviewers_group": "havora-dms-belege",
+                                  "spam_review_days": 7}
+    assert dms["office"]["enabled"] is False and dms["trash_days"] == 30
+    v = jsonschema.Draft202012Validator(SCHEMA)
+    assert not list(v.iter_errors({"dms": {"ocr": {"languages": ["deu", "fra"]}, "access": {"admin_group": "IT"}}}))
+    for bad in ({"ocr": {"languages": ["tlh"]}}, {"access": {"user_groups": []}},
+                {"access": {"admin_group": "a,b"}}, {"mail_import": {"address": "Belege@x"}}, {"foo": 1},
+                {"title": "a\nb"}, {"workers": {"tasks": 9}}):
+        assert list(v.iter_errors({"dms": bad})), bad
+
+
+# --- Umgebung ---------------------------------------------------------------
+def test_env_database_valkey_sso():
+    env = env_lines(render("paperless.env.j2"))
+    assert env["PAPERLESS_URL"] == "https://dms.muster.de" and env["PAPERLESS_ALLOWED_HOSTS"] == "dms.muster.de"
+    assert env["PAPERLESS_DBHOST"] == "169.254.1.3" and env["PAPERLESS_DBPASS"] == "geheim-db_paperless"
+    assert env["PAPERLESS_REDIS"] == "redis://dms:geheim-valkey_dms@169.254.1.3:6379/0"
+    assert env["PAPERLESS_REDIS_PREFIX"] == "dms:"
+    assert env["USER_IS_NON_ROOT"] == "true" and "USERMAP_UID" not in env
+    assert env["PAPERLESS_SCRATCH_DIR"] == "/scratch"
+    assert env["PAPERLESS_OCR_LANGUAGE"] == "deu+eng"
+    assert env["PAPERLESS_ENABLE_UPDATE_CHECK"] == "false" and env["PAPERLESS_AUDIT_LOG_ENABLED"] == "true"
+    assert env["PAPERLESS_FILENAME_FORMAT"] == "{{ created_year }}/{{ correspondent }}/{{ title }}"
+    assert env["PAPERLESS_DISABLE_REGULAR_LOGIN"] == "true" and env["PAPERLESS_REDIRECT_LOGIN_TO_SSO"] == "true"
+    assert env["PAPERLESS_ACCOUNT_ALLOW_SIGNUPS"] == "false" and env["PAPERLESS_SOCIAL_AUTO_SIGNUP"] == "true"
+    assert env["PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS"] == "true"
+    assert env["PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP"] == "havora-dms-admins"
+    providers = json.loads(env["PAPERLESS_SOCIALACCOUNT_PROVIDERS"])
+    (app,) = providers["openid_connect"]["APPS"]
+    assert providers["openid_connect"]["OAUTH_PKCE_ENABLED"] is True
+    assert "groups" in providers["openid_connect"]["SCOPE"]
+    assert app == {"provider_id": "authelia", "name": "Havora-Anmeldung", "client_id": "dms",
+                   "secret": "geheim-oidc_dms",
+                   "settings": {"server_url": "https://sso.muster.de", "token_auth_method": "client_secret_basic"}}
+    assert env["PAPERLESS_LOGOUT_REDIRECT_URL"] == "https://sso.muster.de/logout?rd=https%3A//dms.muster.de%2F"
+    assert env["REQUESTS_CA_BUNDLE"] == "/etc/ssl/certs/ca-certificates.crt"
+    assert "PAPERLESS_TIKA_ENABLED" not in env
+
+
+def test_env_smtp_and_office():
+    env = env_lines(render("paperless.env.j2"))
+    assert env["PAPERLESS_EMAIL_HOST"] == "mail.muster.de" and env["PAPERLESS_EMAIL_PORT"] == "4587"
+    assert env["PAPERLESS_EMAIL_USE_TLS"] == "true" and env["PAPERLESS_EMAIL_USE_SSL"] == "false"
+    assert env["PAPERLESS_EMAIL_HOST_USER"] == "havora-smtp-dms@muster.de"
+    env = env_lines(render("paperless.env.j2", cfg=config({"office": {"enabled": True}}, mail=False)))
+    assert env["PAPERLESS_EMAIL_HOST"] == "smtp.example.net"
+    assert env["PAPERLESS_TIKA_ENABLED"] == "true"
+    assert env["PAPERLESS_TIKA_ENDPOINT"] == "http://169.254.1.3:8011"
+    assert env["PAPERLESS_TIKA_GOTENBERG_ENDPOINT"] == "http://169.254.1.3:8012"
+
+
+def test_env_rejects_newline():
+    with pytest.raises(jinja2.UndefinedError, match="Zeilenumbruch"):
+        render("paperless.env.j2", cfg=config({"title": "a\nb"}))
+
+
+# --- Quadlets ---------------------------------------------------------------
+def test_quadlet_paperless():
+    text = render("havora-dms-paperless.container", quadlet=True)
+    q = parse(text)
+    c, s = q["Container"], q["Service"]
+    for rule in RULES:
+        assert rule in text, rule
+    assert c["Image"] == "registry.havora-it.de/havora-dms/paperless:3.4"
+    assert c["ContainerName"] == "havora-dms-paperless"
+    assert re.findall(r"^PublishPort=(.*)$", text, re.M) == ["127.0.0.1:8010:8000/tcp"]
+    assert c["Network"] == "pasta:--map-host-loopback,169.254.1.3"
+    assert re.findall(r"^AddHost=(.*)$", text, re.M) == ["sso.muster.de:169.254.1.3", "mail.muster.de:169.254.1.3"]
+    assert c["DropCapability"] == "all" and "AddCapability" not in c and c["ReadOnly"] == "true"
+    assert "Volume=%h/scratch:/scratch" in text
+    assert c["NoNewPrivileges"] == "true" and c["LogOpt"] == "tag=paperless-ngx"
+    assert "Volume=/usr/share/havora/modules/dms/lib:/havora:ro" in text
+    assert "EnvironmentFile=%h/branding.env" in text
+    assert "/usr/share/havora/modules/dms/bin/branding %h" in text
+    assert q["Unit"]["ConditionPathIsMountPoint"]  # data, media, consume
+    assert text.count("ConditionPathIsMountPoint=") == 3
+    assert s["MemoryMax"] == "1536M" and "geheim-" not in text
+    without_mail = render("havora-dms-paperless.container", quadlet=True, cfg=config(mail=False))
+    assert "mail.muster.de" not in without_mail
+
+
+@pytest.mark.parametrize("name,port", [("tika", "8011:9998"), ("gotenberg", "8012:3000")])
+def test_quadlet_office(name, port):
+    text = render(f"havora-dms-{name}.container", quadlet=True)
+    for rule in RULES:
+        assert rule in text, rule
+    assert re.findall(r"^PublishPort=(.*)$", text, re.M) == [f"127.0.0.1:{port}/tcp"]
+    assert parse(text)["Container"]["DropCapability"] == "all"
+    when = {q["file"]: q.get("when") for q in META["quadlets"]}
+    assert when[f"havora-dms-{name}.container"] == "config.dms.office.enabled"
+
+
+def test_gotenberg_restricted():
+    c = parse(render("havora-dms-gotenberg.container", quadlet=True))["Container"]
+    assert "--chromium-disable-javascript=true" in c["Exec"] and "--chromium-allow-list=file:///tmp/.*" in c["Exec"]
+
+
+# --- Proxy, CrowdSec, Abgleich ---------------------------------------------
+def test_proxy_admin_internal():
+    text = render("proxy.caddy.j2")
+    assert text.count("dms.muster.de {") == 1 and "import havora-public" in text
+    assert "@dms_admin path /admin /admin/*" in text
+    assert "not remote_ip 10.77.0.0/24 192.168.10.0/24 127.0.0.0/8 ::1" in text
+    assert text.count("reverse_proxy 127.0.0.1:8010") == 2
+
+
+def test_crowdsec():
+    acquis = yaml.safe_load(render("acquis.yaml.j2"))
+    assert acquis == {"source": "journalctl", "journalctl_filter": ["CONTAINER_NAME=havora-dms-paperless"],
+                      "labels": {"type": "syslog"}}
+    hub = [line.split() for line in (MODULE / "crowdsec/hub.txt").read_text().splitlines()
+           if line and not line.startswith("#")]
+    assert hub == [["parsers", "andreasbrett/paperless-ngx-logs"], ["scenarios", "andreasbrett/paperless-ngx-bf"]]
+    files = {e["template"]: e for e in META["files"]}
+    assert files["acquis.yaml.j2"]["when"] == "config.crowdsec is defined"
+
+
+def test_sync_json():
+    data = json.loads(render("sync.json.j2"))
+    assert data == {"user_groups": ["havora-dms-users"], "admin_group": "havora-dms-admins",
+                    "url": "https://dms.muster.de",
+                    "mailbox": {"address": "belege@muster.de", "account": "havora-belege",
+                                "imap_host": "mail.muster.de", "imap_port": 4993, "keyword": "havora-dms",
+                                "junk_folder": "Junk Mail", "reviewers_group": "havora-dms-belege",
+                                "spam_review_days": 7}}
+    assert json.loads(render("sync.json.j2", cfg=config(mail=False)))["mailbox"] is None
+    off = config({"mail_import": {"enabled": False}})
+    assert json.loads(render("sync.json.j2", cfg=off))["mailbox"] is None
+    other = json.loads(render("sync.json.j2", cfg=config({"mail_import": {"address": "eingang"}})))
+    assert other["mailbox"]["address"] == "eingang@muster.de" and other["mailbox"]["account"] == "havora-eingang"
+
+
+# --- bin/branding -----------------------------------------------------------
+def test_branding(tmp_path):
+    web = tmp_path / "web"
+    home = tmp_path / "home"
+    (home / "media").mkdir(parents=True)
+    env = dict(os.environ, HAVORA_BRANDING_WEB=str(web))
+    subprocess.run([str(MODULE / "bin/branding"), str(home)], check=True, env=env)
+    assert "PAPERLESS_APP_LOGO" not in (home / "branding.env").read_text()
+    web.mkdir()
+    (web / "logo-hell.svg").write_text("<svg/>")
+    subprocess.run([str(MODULE / "bin/branding"), str(home)], check=True, env=env)
+    assert "PAPERLESS_APP_LOGO=/logo/havora.svg" in (home / "branding.env").read_text()
+    assert (home / "media/logo/havora.svg").read_text() == "<svg/>"
+    (web / "logo-hell.svg").unlink()
+    subprocess.run([str(MODULE / "bin/branding"), str(home)], check=True, env=env)
+    assert not (home / "media/logo/havora.svg").exists()
+
+
+# --- bin/status -------------------------------------------------------------
+class Login(BaseHTTPRequestHandler):
+    body = b'<form id="social-login" method="POST" action="/accounts/oidc/authelia/login/?process=login">'
+
+    def do_GET(self):  # noqa: N802
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(self.body)
+
+    def log_message(self, *args):
+        pass
+
+
+def serve(handler):
+    srv = HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def run_status(home, port, state="active", now=None, conf=None, spam=None):
+    env = dict(os.environ, HAVORA_HOME=str(home), HAVORA_DMS_URL=f"http://127.0.0.1:{port}",
+               HAVORA_DMS_UNIT_STATE=state, HAVORA_DMS_SYNC_CONFIG=str(home / "keine-sync.json"))
+    if conf is not None:
+        (home / "sync.json").write_text(json.dumps(conf))
+        env["HAVORA_DMS_SYNC_CONFIG"] = str(home / "sync.json")
+    if spam is not None:
+        env["HAVORA_DMS_SPAM_RESULT"] = spam
+    if now:
+        env["HAVORA_DMS_NOW"] = str(now)
+    out = subprocess.run([str(MODULE / "bin/status")], capture_output=True, text=True, env=env, check=True).stdout
+    return out.splitlines()
+
+
+def write_state(home, **state):
+    (home / ".sync").mkdir(parents=True, exist_ok=True)
+    (home / ".sync/state.json").write_text(json.dumps(state))
+
+
+def test_status_ok_and_stuck(tmp_path):
+    srv = serve(Login)
+    (tmp_path / "consume").mkdir()
+    import datetime
+    write_state(tmp_path, time=datetime.datetime.now(datetime.timezone.utc).isoformat(), ok=True,
+                mailbox={"address": "belege@muster.de", "note": "Geräte-Passwort vorhanden"})
+    lines = run_status(tmp_path, srv.server_port)
+    assert lines[0].startswith('0 "Dokumentenarchiv" - aktiv'), lines
+    assert lines[1].startswith('0 "Dokumentenarchiv Eingang" waiting=0|stuck=0 ') and "belege@muster.de" in lines[1]
+    old = tmp_path / "consume" / "alt.xyz"
+    old.write_text("x")
+    os.utime(old, (1, 1))
+    lines = run_status(tmp_path, srv.server_port)
+    assert lines[1].startswith('1 "Dokumentenarchiv Eingang" waiting=1|stuck=1 ') and "alt.xyz" in lines[1]
+    srv.shutdown()
+
+
+def test_status_problems(tmp_path):
+    srv = serve(Login)
+    (tmp_path / "consume").mkdir()
+    lines = run_status(tmp_path, srv.server_port)
+    assert lines[0].startswith('1 "Dokumentenarchiv"') and "noch kein Abgleich" in lines[0]
+    write_state(tmp_path, time="2026-01-01T00:00:00+00:00", ok=False, error="AD nicht erreichbar")
+    assert "Abgleich gescheitert: AD nicht erreichbar" in run_status(tmp_path, srv.server_port)[0]
+    write_state(tmp_path, time="2026-01-01T00:00:00+00:00", ok=True)
+    assert "älter als 2 h" in run_status(tmp_path, srv.server_port)[0]
+    Login.body = b'<input name="password">' + Login.body
+    assert "Passwort-Anmeldung" in run_status(tmp_path, srv.server_port)[0]
+    Login.body = b"<html></html>"
+    assert "ohne Anmeldung über Authelia" in run_status(tmp_path, srv.server_port)[0]
+    lines = run_status(tmp_path, srv.server_port, state="failed")
+    assert lines[0].startswith('2 "Dokumentenarchiv"') and "Container failed" in lines[0]
+    srv.shutdown()
+    lines = run_status(tmp_path, srv.server_port)
+    assert lines[0].startswith('2 "Dokumentenarchiv"') and "nicht erreichbar" in lines[0]
+
+
+# --- bin/sync ---------------------------------------------------------------
+FAKE_SAMBA = """#!/bin/sh
+echo "$*" >>"$LOG"
+case "$1 $2 $3" in
+"samba-tool group show") grep -qx "group $4" "$STATE" 2>/dev/null ;;
+"samba-tool user show") grep -qx "user $4" "$STATE" 2>/dev/null ;;
+"samba-tool group add") echo "group $4" >>"$STATE" ;;
+"samba-tool user add") echo "user $4" >>"$STATE" ;;
+*) exit 0 ;;
+esac
+"""
+FAKE_MAIL = """#!/bin/sh
+echo "mail $*" >>"$LOG"
+printf 'Geräte-Passwort „x“ für %s (IMAP, SMTP, CalDAV, CardDAV):\\n  Benutzername: %s\\n  Passwort:     geraet-%s\\n' "$2" "$2" "$(wc -l <"$LOG")"
+"""
+FAKE_EXEC = """#!/bin/sh
+echo "exec $*" >>"$LOG"
+cat >"$SPEC"
+echo "41 objects imported automatically"
+echo '{"groups": {"havora-dms-users": "neu"}, "mailbox": ["Mailkonto neu"], "missing_permissions": []}'
+"""
+
+
+@pytest.fixture
+def fakes(tmp_path):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name, text in (("samba", FAKE_SAMBA), ("mail", FAKE_MAIL), ("exec", FAKE_EXEC)):
+        (bindir / name).write_text(text)
+        (bindir / name).chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = dict(os.environ, HAVORA_SAMBA_EXEC=str(bindir / "samba"), HAVORA_MAIL_CLI=str(bindir / "mail"),
+               HAVORA_DMS_EXEC=str(bindir / "exec"), HAVORA_DMS_HOME=str(home), LOG=str(tmp_path / "log"),
+               STATE=str(tmp_path / "ad"), SPEC=str(tmp_path / "spec.json"))
+    conf = tmp_path / "sync.json"
+    conf.write_text(render("sync.json.j2").replace("mail.muster.de", "localhost"))
+    return env, conf, home, tmp_path
+
+
+def run_sync(fakes):
+    env, conf, home, tmp = fakes
+    return subprocess.run([sys.executable, str(MODULE / "bin/sync"), "--config", str(conf)],
+                          capture_output=True, text=True, env=env)
+
+
+def test_sync_creates_and_reuses(fakes):
+    env, conf, home, tmp = fakes
+    done = run_sync(fakes)
+    assert done.returncode == 0, done.stderr
+    log = (tmp / "log").read_text()
+    assert "samba-tool group add havora-dms-users" in log and "samba-tool group add havora-dms-admins" in log
+    assert "samba-tool user add havora-belege --random-password --mail-address belege@muster.de" in log
+    assert "samba-tool user setexpiry havora-belege --noexpiry" in log
+    assert "mail device-password belege@muster.de --name Dokumentenarchiv (Belegabruf)" in log
+    spec = json.loads((tmp / "spec.json").read_text())
+    assert spec["mailbox"]["password"].startswith("geraet-") and spec["mailbox"]["imap_port"] == 4993
+    assert "junk_folder" not in spec["mailbox"]
+    assert "samba-tool group add havora-dms-belege" in log
+    assert spec["user_groups"] == ["havora-dms-users"] and spec["admin_group"] == "havora-dms-admins"
+    stored = json.loads((home / ".sync/mailbox.json").read_text())
+    assert stored["password"] == spec["mailbox"]["password"]
+    assert oct((home / ".sync/mailbox.json").stat().st_mode & 0o777) == "0o600"
+    assert oct((home / ".sync").stat().st_mode & 0o777) == "0o700"
+    state = json.loads((home / ".sync/state.json").read_text())
+    assert state["ok"] and state["mailbox"]["account_created"] is True
+    # Zweiter Lauf: nichts neu im AD; Passwort nicht prüfbar (kein IMAP) → bleibt
+    (tmp / "log").write_text("")
+    done = run_sync(fakes)
+    assert done.returncode == 0, done.stderr
+    log = (tmp / "log").read_text()
+    assert " add " not in log and "device-password" not in log
+    assert json.loads((tmp / "spec.json").read_text())["mailbox"]["password"] == stored["password"]
+    assert "nicht prüfbar" in json.loads((home / ".sync/state.json").read_text())["mailbox"]["note"]
+
+
+def test_sync_without_mailbox(fakes):
+    env, conf, home, tmp = fakes
+    data = json.loads(conf.read_text())
+    data["mailbox"] = None
+    conf.write_text(json.dumps(data))
+    assert run_sync(fakes).returncode == 0
+    log = (tmp / "log").read_text()
+    assert "user add" not in log and "device-password" not in log
+    assert json.loads((tmp / "spec.json").read_text())["mailbox"] is None
+
+
+def test_sync_failure_state(fakes):
+    env, conf, home, tmp = fakes
+    (tmp / "bin" / "exec").write_text("#!/bin/sh\necho kaputt >&2\nexit 1\n")
+    done = run_sync(fakes)
+    assert done.returncode == 1 and "Einrichtung in Paperless gescheitert" in done.stderr
+    state = json.loads((home / ".sync/state.json").read_text())
+    assert state["ok"] is False and "kaputt" in state["error"]
+
+
+def test_setup_script_syntax():
+    compile((MODULE / "lib/paperless_setup.py").read_text(), "paperless_setup.py", "exec")
+    text = (MODULE / "lib/paperless_setup.py").read_text()
+    # Nutzergruppen dürfen keine Dokumente löschen
+    assert '"delete"' not in text.split("OWN_OBJECTS")[0]
+    assert "MailRule.MailAction.TAG" in text
+    # Spamordner wird nicht übernommen, die Regel früherer Fassungen entfernt
+    assert "Spamverdacht" not in text and "filter(account=account, name=RULE_SPAM_NAME).delete()" in text
+    assert 'rules = [(RULE_NAME, "INBOX", 0, None)]' in text
+
+
+def test_status_spam_folder(tmp_path):
+    import datetime
+    srv = serve(Login)
+    (tmp_path / "consume").mkdir()
+    write_state(tmp_path, time=datetime.datetime.now(datetime.timezone.utc).isoformat(), ok=True,
+                mailbox={"address": "belege@muster.de", "note": "Geräte-Passwort vorhanden"})
+    conf = json.loads(render("sync.json.j2"))
+    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="0")
+    assert lines[1].startswith('0 "Dokumentenarchiv Eingang" waiting=0|stuck=0|spam_unseen=0 '), lines
+    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="3")
+    assert lines[1].startswith('1 "Dokumentenarchiv Eingang" waiting=0|stuck=0|spam_unseen=3 '), lines
+    assert "3 ungelesene Mail(s) älter als 7 Tage im Spamordner von belege@muster.de" in lines[1]
+    assert "havora-dms-belege" in lines[1]
+    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="fehler:keine Verbindung")
+    assert lines[1].startswith('0 "Dokumentenarchiv Eingang"') and "nicht prüfbar (keine Verbindung)" in lines[1]
+    # ohne Belegpostfach keine Prüfung
+    lines = run_status(tmp_path, srv.server_port, conf=dict(conf, mailbox=None), spam="3")
+    assert "Spamordner" not in lines[1]
+    srv.shutdown()
+
+
+def test_schema_mail_import():
+    dms = defaults(SCHEMA["properties"]["dms"])
+    assert dms["mail_import"]["reviewers_group"] == "havora-dms-belege"
+    assert dms["mail_import"]["spam_review_days"] == 7

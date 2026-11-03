@@ -1,0 +1,13 @@
+# Von havora verwaltet (Modul dms) – nicht von Hand ändern.
+# Log des Dokumentenarchivs (Journal, LogDriver=journald) für den Parser
+# andreasbrett/paperless-ngx-logs und die Szenarien paperless-ngx-bf und
+# paperless-ngx-bf_user-enum: fehlgeschlagene Anmeldungen (über die
+# Oberfläche nur per SSO möglich, an der API mit Nutzer und Passwort) mit
+# der Adresse des Clients. Der Container läuft beim Dienstnutzer hv-dms;
+# die Engine liest als root alle Journale. Typ syslog: Programm ist der
+# Tag paperless-ngx (LogOpt im Quadlet).
+source: journalctl
+journalctl_filter:
+  - CONTAINER_NAME=havora-dms-paperless
+labels:
+  type: syslog

@@ -1,0 +1,25 @@
+Source: havora-dms
+Section: admin
+Priority: optional
+Maintainer: Thorsten Spille <thorsten.spille@gmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Homepage: https://code.bashclub.org/freehold-office/freehold-dms
+Vcs-Git: https://code.bashclub.org/freehold-office/freehold-dms.git
+Vcs-Browser: https://code.bashclub.org/freehold-office/freehold-dms
+Rules-Requires-Root: no
+
+Package: havora-dms
+Architecture: all
+Depends: havora-core (>= 0.33.0), havora-host (>= 0.5.0), havora-postgres (>= 0.4.0),
+ havora-valkey (>= 0.1.0), podman, python3, ${misc:Depends}
+Description: Havora Workspace – Dokumentenarchiv (Paperless-ngx)
+ Dokumentenarchiv auf Basis von Paperless-ngx für Belege, Rechnungen und
+ Posteingang: Texterkennung (OCR), Tags, Volltextsuche. Rootless im
+ Container des Dienstnutzers hv-dms unter dms.<domain>.
+ .
+ Modul dms für havora: Anmeldung nur per SSO über Authelia
+ (havora-identity, 2FA Pflicht, nur Mitglieder der AD-Gruppen),
+ PostgreSQL (havora-postgres) und Valkey (havora-valkey), Eingangsordner
+ und mit havora-mail ein Belegpostfach (IMAP), Ablage auf eigenen
+ Datasets, Erkennung von Fehlversuchen für CrowdSec.

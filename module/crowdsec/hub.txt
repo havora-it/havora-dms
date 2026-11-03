@@ -1,0 +1,7 @@
+# Hub-Einträge des Moduls (havora-crowdsec sync installiert fehlende):
+# <typ> <name>, typ: collections | parsers | scenarios | postoverflows | contexts
+# Paperless-ngx: Parser für „Login failed for user … from IP …“ und zwei
+# Szenarien (Brute-Force, Nutzer durchprobieren); eine Collection gibt es
+# dafür im Hub nicht
+parsers andreasbrett/paperless-ngx-logs
+scenarios andreasbrett/paperless-ngx-bf

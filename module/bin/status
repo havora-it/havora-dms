@@ -1,0 +1,245 @@
+#!/usr/bin/python3 -I
+"""Dienste „Dokumentenarchiv“ und „Dokumentenarchiv Eingang“ für havora status
+(module.yaml: status_checks, havora-core ab 0.10.0).
+
+Eine Zeile je Dienst im Format des Checkmk-Local-Checks ohne Präfix:
+<zustand> "<name>" <metriken> <text>. Nur lesend, läuft als root (Checkmk)
+bzw. als Aufrufer von havora status.
+
+Dokumentenarchiv: Container aktiv (systemd des Dienstnutzers), die
+Anmeldeseite auf 127.0.0.1:8010 bietet nur die Anmeldung über Authelia an
+(Formular an den OIDC-Anbieter authelia, kein Passwortfeld), letzter
+Abgleich erfolgreich und nicht älter als 2 Stunden.
+Dokumentenarchiv Eingang: Dateien, die seit mehr als 30 Minuten im
+Eingangsordner liegen (Paperless hat sie nicht übernommen: Format,
+Fehler), und der Stand des Belegpostfachs aus dem Abgleich.
+
+Umgebung: HAVORA_HOME (Standard /srv/hv/dms); für Tests HAVORA_DMS_URL
+(Standard http://127.0.0.1:8010), HAVORA_DMS_UNIT_STATE (ersetzt die Abfrage
+bei systemd), HAVORA_DMS_NOW (Unix-Zeit), HAVORA_DMS_SYNC_CONFIG (Standard
+/etc/havora/dms-sync.json), HAVORA_DMS_SPAM_RESULT (Anzahl bzw. „fehler:…“
+statt der IMAP-Abfrage).
+"""
+import datetime
+import imaplib
+import json
+import os
+import ssl
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+OK, WARN, CRIT, UNKNOWN = 0, 1, 2, 3
+HOME = os.environ.get("HAVORA_HOME") or "/srv/hv/dms"
+URL = os.environ.get("HAVORA_DMS_URL", "http://127.0.0.1:8010")
+UNIT = "havora-dms-paperless.service"
+USER = "hv-dms"
+SYNC_MAX_AGE = 2 * 3600
+SYNC_CONFIG = os.environ.get("HAVORA_DMS_SYNC_CONFIG", "/etc/havora/dms-sync.json")
+STUCK_AFTER = 30 * 60
+
+
+def now():
+    return float(os.environ.get("HAVORA_DMS_NOW") or time.time())
+
+
+def line(state, name, metrics, text):
+    # Zeilenumbrüche würden weitere Dienste vortäuschen
+    print(f'{state} "{name}" {metrics or "-"} {" ".join(str(text).split())}')
+
+
+def unit_state():
+    forced = os.environ.get("HAVORA_DMS_UNIT_STATE")
+    if forced:
+        return forced
+    try:
+        done = subprocess.run(["systemctl", "--user", "-M", f"{USER}@", "show", "-P", "ActiveState", UNIT],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"unbekannt ({e})"
+    return done.stdout.strip() or f"unbekannt ({' '.join(done.stderr.split())[:80]})"
+
+
+def login_page():
+    """(ok, Text): Anmeldeseite nur mit SSO."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        # Django nimmt nur PAPERLESS_ALLOWED_HOSTS und localhost an
+        request = urllib.request.Request(f"{URL}/accounts/login/", headers={"Host": "localhost"})
+        with opener.open(request, timeout=10) as response:
+            body = response.read(200000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return False, f"{URL}/accounts/login/: HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001 – jeder Fehler heißt: nicht erreichbar
+        return False, f"{URL} nicht erreichbar ({e})"
+    if "/accounts/oidc/authelia/login/" not in body:
+        return False, "Anmeldeseite ohne Anmeldung über Authelia (SSO)"
+    if 'name="password"' in body:
+        return False, "Anmeldeseite bietet Passwort-Anmeldung an (ohne 2FA von Authelia)"
+    return True, ""
+
+
+def read_state():
+    try:
+        with open(os.path.join(HOME, ".sync", "state.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+
+
+def age(stamp):
+    try:
+        return now() - datetime.datetime.fromisoformat(stamp).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def archive(state):
+    problems, worst = [], OK
+    unit = unit_state()
+    if unit != "active":
+        problems.append(f"Container {unit} (systemctl --user -M {USER}@ status {UNIT})")
+        worst = CRIT
+    ok, text = login_page()
+    if not ok:
+        problems.append(text)
+        worst = CRIT
+    if state is None:
+        problems.append("noch kein Abgleich (systemctl start havora-dms-sync.service)")
+        worst = max(worst, WARN)
+    elif not state.get("ok"):
+        problems.append(f"Abgleich gescheitert: {state.get('error', '?')} (journalctl -u havora-dms-sync.service)")
+        worst = max(worst, WARN)
+    elif (age(state.get("time")) or 0) > SYNC_MAX_AGE:
+        problems.append(f"letzter Abgleich {state.get('time')} (älter als 2 h, Timer havora-dms-sync.timer?)")
+        worst = max(worst, WARN)
+    if problems:
+        return worst, "; ".join(problems)
+    return OK, "aktiv, Anmeldung über Authelia, Abgleich in Ordnung"
+
+
+def stuck_files():
+    root = os.path.join(HOME, "consume")
+    limit = now() - STUCK_AFTER
+    total, stuck = 0, []
+    for directory, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            if name.startswith("."):
+                continue
+            total += 1
+            path = os.path.join(directory, name)
+            try:
+                if os.stat(path).st_mtime < limit:
+                    stuck.append(os.path.relpath(path, root))
+            except OSError:
+                continue
+    return total, sorted(stuck)
+
+
+class _Imap(imaplib.IMAP4_SSL):
+    """IMAPS über 127.0.0.1, TLS geprüft gegen den Namen des Mailservers."""
+
+    def __init__(self, server_name, port):
+        self._server_name = server_name
+        super().__init__("127.0.0.1", port, ssl_context=ssl.create_default_context(), timeout=10)
+
+    def _create_socket(self, timeout):
+        sock = imaplib.IMAP4._create_socket(self, timeout)
+        return self.ssl_context.wrap_socket(sock, server_hostname=self._server_name)
+
+
+def spam_unseen(box, days):
+    """Ungelesene Mails im Spamordner, älter als days; wirft bei Fehlern."""
+    forced = os.environ.get("HAVORA_DMS_SPAM_RESULT")
+    if forced is not None:
+        if forced.startswith("fehler:"):
+            raise OSError(forced[7:])
+        return int(forced)
+    with open(os.path.join(HOME, ".sync", "mailbox.json"), encoding="utf-8") as f:
+        password = json.load(f)["password"]
+    before = datetime.date.fromtimestamp(now() - days * 86400).strftime("%d-%b-%Y")
+    conn = _Imap(box["imap_host"], box["imap_port"])
+    try:
+        conn.login(box["address"], password)
+        typ, _ = conn.select(f'"{box["junk_folder"]}"', readonly=True)
+        if typ != "OK":
+            raise OSError(f"Ordner {box['junk_folder']} nicht lesbar")
+        typ, data = conn.search(None, "UNSEEN", "BEFORE", before)
+        return len(data[0].split()) if typ == "OK" and data and data[0] else 0
+    finally:
+        try:
+            conn.logout()
+        except (OSError, imaplib.IMAP4.error):
+            pass
+
+
+def spam_check(conf):
+    """(Zustand, Metrik, Text) zum Spamordner des Belegpostfachs oder None."""
+    box = (conf or {}).get("mailbox")
+    if not box or not box.get("junk_folder"):
+        return None
+    days = int(box.get("spam_review_days") or 7)
+    try:
+        count = spam_unseen(box, days)
+    except (OSError, ValueError, KeyError, imaplib.IMAP4.error, ssl.SSLError) as e:
+        return OK, "", f"Spamordner von {box['address']} nicht prüfbar ({e})"
+    if count:
+        group = box.get("reviewers_group") or "Verantwortliche"
+        return WARN, f"spam_unseen={count}", (
+            f"{count} ungelesene Mail(s) älter als {days} Tage im Spamordner von {box['address']}: "
+            f"prüfen (Gruppe {group}), echte Belege in den Posteingang verschieben")
+    return OK, "spam_unseen=0", f"Spamordner von {box['address']} gesichtet"
+
+
+def read_sync_config():
+    try:
+        with open(SYNC_CONFIG, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def intake(state, conf=None):
+    try:
+        total, stuck = stuck_files()
+    except OSError as e:
+        return UNKNOWN, "", f"Eingangsordner nicht lesbar ({e})"
+    metrics = f"waiting={total}|stuck={len(stuck)}"
+    parts, worst = [], OK
+    if stuck:
+        shown = ", ".join(stuck[:5]) + (" …" if len(stuck) > 5 else "")
+        parts.append(f"{len(stuck)} Datei(en) seit über 30 min im Eingangsordner, nicht übernommen: {shown} "
+                     "(Format? Protokoll in Paperless unter Dateiaufgaben)")
+        worst = WARN
+    else:
+        parts.append(f"Eingangsordner {os.path.join(HOME, 'consume')}: {total} in Arbeit")
+    box = (state or {}).get("mailbox")
+    if box:
+        parts.append(f"Belegpostfach {box.get('address')}: {box.get('note')}")
+    elif state and state.get("ok"):
+        parts.append("kein Belegpostfach")
+    spam = spam_check(conf)
+    if spam:
+        s_state, s_metric, s_text = spam
+        worst = max(worst, s_state)
+        if s_metric:
+            metrics += "|" + s_metric
+        parts.append(s_text)
+    return worst, metrics, "; ".join(parts)
+
+
+def main():
+    try:
+        state = read_state()
+    except (OSError, ValueError) as e:
+        state = {"ok": False, "error": f"state.json nicht lesbar ({e})"}
+    s, text = archive(state)
+    line(s, "Dokumentenarchiv", "", text)
+    s, metrics, text = intake(state, read_sync_config())
+    line(s, "Dokumentenarchiv Eingang", metrics, text)
+
+
+if __name__ == "__main__":
+    main()

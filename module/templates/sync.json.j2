@@ -1,0 +1,20 @@
+{#- Einstellungen des Abgleichs (bin/sync, havora-dms-sync.service, root).
+    Ohne Secrets: Das Passwort des Dienstpostfachs legt der Abgleich selbst
+    an (havora-mail device-password) und hält es unter /srv/hv/dms/.sync. -#}
+{%- set dms = config.dms -%}
+{%- set mailbox = none -%}
+{%- if dms.mail_import.enabled and config.mail is defined -%}
+{%- set mailbox = {
+      "address": dms.mail_import.address ~ "@" ~ config.domain.primary,
+      "account": "havora-" ~ dms.mail_import.address,
+      "imap_host": hostname('mail'),
+      "imap_port": 4993,
+      "keyword": "havora-dms",
+      "junk_folder": "Junk Mail",
+      "reviewers_group": dms.mail_import.reviewers_group,
+      "spam_review_days": dms.mail_import.spam_review_days} -%}
+{%- endif -%}
+{{ {"user_groups": dms.access.user_groups,
+    "admin_group": dms.access.admin_group,
+    "url": "https://" ~ hostname('dms'),
+    "mailbox": mailbox} | tojson(indent=2) }}

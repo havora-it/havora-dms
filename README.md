@@ -1,0 +1,119 @@
+# havora-dms
+
+Repo `freehold-dms` (interner Codename, siehe `freehold-docs/architektur/repos.md`).
+
+Dokumentenarchiv von Havora Workspace auf Basis von [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) (GPL-3.0), Zusatzmodul `dms` für `havora` (`havora module enable dms`). Entscheidung Thorsten 2026-11-01, ADR 0029 in `freehold-docs`.
+
+- **Wofür:** Belege, Rechnungen, Verträge und Posteingang: Texterkennung (OCR, Deutsch und Englisch), Tags, Korrespondenten, Dokumenttypen, Volltextsuche, Workflows. Arbeitsdateien (gemeinsam bearbeitete Dokumente) gehören in die Dateiablage (havora-cloud).
+- **Eingänge:** Eingangsordner `/srv/hv/dms/consume` und mit havora-mail das Belegpostfach `belege@<domain>` (Abruf per IMAP, Anhänge werden übernommen, die Mail bleibt im Postfach).
+- **Anmeldung nur per SSO** über Authelia (2FA Pflicht), nur für Mitglieder der AD-Gruppen `havora-dms-users` (Nutzer) und `havora-dms-admins` (Superuser). Konten entstehen bei der ersten Anmeldung.
+
+Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `havora-dms/paperless`, freehold-images); der Hinweis „Paperless-ngx“ mit Version und Link bleibt in der Oberfläche sichtbar.
+
+## Was `havora apply` einrichtet
+
+| Was | Wo |
+|---|---|
+| Dienstnutzer `hv-dms` (rootless), Home: Umgebung, Podman-Speicher (Image ~2,5 GB), Export | `<pool>/hv/dms` → `/srv/hv/dms` |
+| Daten von Paperless (Suchindex, Klassifikator, Logs) | `<pool>/hv/dms/data` |
+| Originale, Archiv-PDFs (PDF/A), Vorschauen | `<pool>/hv/dms/media` (recordsize 1M) |
+| Eingangsordner | `<pool>/hv/dms/consume` |
+| Datenbank `paperless` im gemeinsamen PostgreSQL | havora-postgres ≥ 0.4.0 (`databases`, Modul `db`) |
+| Broker und Cache (Celery) im gemeinsamen Valkey, Präfix `dms:` | havora-valkey ≥ 0.1.0 (`valkey`, Modul `valkey`) |
+| OIDC-Client `dms` bei Authelia, Zugang nur für die Gruppen aus `dms.access` | havora-identity (`oidc_clients`, `allowed_groups`) |
+| Umgebung mit Secrets (Datenbank, Valkey, SSO, SMTP) | `/srv/hv/dms/paperless.env` (0600 `hv-dms`) |
+| Adresse `dms.<domain>`, `/admin` (Django) nur intern | `/etc/havora/proxy.d/dms.caddy` |
+| Abgleich (Timer, root): AD-Gruppen, Belegpostfach, Rechte in Paperless | `/etc/havora/dms-sync.json`, `havora-dms-sync.timer` |
+| Erfassung für CrowdSec (Parser `andreasbrett/paperless-ngx-logs`) | `/etc/crowdsec/acquis.d/havora-dms.yaml` |
+| Quadlets | `havora-dms-paperless.container`; mit `dms.office.enabled` dazu `havora-dms-tika`, `havora-dms-gotenberg` |
+| Dienste in `havora status`: „Dokumentenarchiv“, „Dokumentenarchiv Eingang“ | `module/bin/status` |
+
+## Antwortdatei
+
+```yaml
+modules: {optional: [dms]}
+dms:
+  title: Dokumentenarchiv            # Name in der Oberfläche (PAPERLESS_APP_TITLE)
+  access:
+    user_groups: [havora-dms-users]  # dürfen sich anmelden: ansehen, hochladen, Metadaten bearbeiten, nicht löschen
+    admin_group: havora-dms-admins   # Superuser in Paperless (alles, auch löschen und Mailkonten)
+  ocr: {languages: [deu, eng]}       # deu, eng, fra, ita, spa (im Image)
+  mail_import: {enabled: true, address: belege, reviewers_group: havora-dms-belege, spam_review_days: 7}   # nur mit havora-mail
+  office: {enabled: false}           # Tika und Gotenberg: Office-Dateien und Mails als PDF, ~1 GB RAM
+  workers: {tasks: 1, threads: 2}    # gleichzeitige Dokumente, Threads der OCR
+  trash_days: 30                     # Papierkorb, danach endgültig gelöscht (Snapshots/Backup bleiben)
+```
+
+Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
+
+## Anmeldung und Rechte
+
+- **Nur SSO:** `PAPERLESS_DISABLE_REGULAR_LOGIN`, `PAPERLESS_REDIRECT_LOGIN_TO_SSO`: Die Anmeldeseite schickt sofort zu Authelia (OIDC über django-allauth, Anbieter-ID `authelia`, PKCE, `client_secret_basic`). Selbstregistrierung aus; Konten legt Paperless bei der ersten Anmeldung an (`PAPERLESS_SOCIAL_AUTO_SIGNUP`).
+- **Wer darf:** Authelia lässt nur Mitglieder von `dms.access.user_groups` und `admin_group` durch (auch verschachtelt, eigene Policy `havora_dms` mit `two_factor`); alle anderen bekommen `access_denied`, Paperless sieht sie nie. Die Gruppen legt der Abgleich im AD an, falls sie fehlen (leer).
+- **Gruppen in Paperless folgen dem AD:** Bei jeder Anmeldung setzt Paperless die Gruppen des Nutzers auf die AD-Gruppen aus dem Claim `groups`, die es in Paperless gibt (`PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS`). Der Abgleich legt die Gruppen aus `dms.access` in Paperless an:
+  - Nutzergruppen: Dokumente, Tags, Korrespondenten, Dokumenttypen, Speicherpfade, Notizen und eigene Felder ansehen, anlegen, ändern; gespeicherte Ansichten, Freigaben und eigene Einstellungen auch löschen; Verlauf (Änderungsprotokoll) ansehen. **Kein Löschen von Dokumenten.**
+  - `admin_group`: alle Rechte; zugleich Superuser (`PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP`), bei jeder Anmeldung nach dem AD gesetzt bzw. entzogen. Das hebt auch die Sonderregel von Paperless auf, nach der der erste Nutzer einer frischen Installation Superuser wird.
+  - Weitere Gruppen: Eine AD-Gruppe (z. B. `Buchhaltung`) und eine gleichnamige Gruppe in Paperless mit eigenen Rechten bzw. Freigaben ergeben eine Abteilung; Mitglieder kommen bei der nächsten Anmeldung dazu. Gruppen, die es nur in Paperless gibt, verliert ein Nutzer bei der Anmeldung.
+- **API und Apps:** Ohne Passwort-Anmeldung braucht eine App (z. B. Paperless Mobile) ein API-Token aus dem eigenen Profil. Anmeldeversuche mit Nutzer und Passwort an der API scheitern immer (SSO-Konten haben kein Passwort) und landen als „Login failed“ bei CrowdSec.
+- **Abmelden** führt über `sso.<domain>/logout` zurück.
+
+## Eingänge
+
+- **Eingangsordner** `/srv/hv/dms/consume` (Dataset `dms/consume`): Dateien (PDF, Bilder; mit `office` auch Office-Dateien und `.eml`) werden übernommen und danach aus dem Ordner gelöscht. Unterordner werden mit übernommen. Schreiben darf root bzw. wer auf dem Server dorthin kopiert; Scanner legen per SMB auf der Freigabe `scan` von havora-files ab („Scan to Folder“, lokales Konto, mindestens SMB2 mit Signing), deren Abgleich die Dateien hierher übergibt.
+- **Belegpostfach** (mit havora-mail, `dms.mail_import`): Der Abgleich legt im AD das Dienstkonto `havora-<adresse>` mit `<adresse>@<domain>` an (Zufallspasswort, läuft nicht ab), holt mit `havora-mail device-password` ein Geräte-Passwort und trägt in Paperless das Mailkonto „Belegpostfach (Havora)“ (IMAPS über `mail.<domain>:4993` von 127.0.0.1) und die Regel „Belegpostfach: Anhänge übernehmen“ ein: Posteingang, Mails der letzten 30 Tage, nur Anhänge, Titel aus dem Dateinamen. **Der Spamordner wird nicht übernommen** (Entscheidung Thorsten 2026-11-02): Ihn prüfen Verantwortliche aus der AD-Gruppe `dms.mail_import.reviewers_group` (Standard `havora-dms-belege`, legt der Abgleich an) regelmäßig und verschieben echte Belege in den Posteingang. `havora status` (Dienst „Dokumentenarchiv Eingang“) warnt, wenn dort ungelesene Mails älter als `dms.mail_import.spam_review_days` (Standard 7) liegen; gelesen heißt gesichtet. Eine Regel „Spamordner“ früherer Fassungen entfernt der Abgleich. Die Mail bleibt im Postfach und bekommt das IMAP-Schlüsselwort `havora-dms` (Nachweis des Eingangs; wird nicht zweimal übernommen). Paperless fragt alle 10 Minuten ab.
+  - Das Geräte-Passwort liegt nur unter `/srv/hv/dms/.sync/mailbox.json` (0600 root, verschlüsseltes Dataset) und in der Datenbank von Paperless. Weist Stalwart es ab (z. B. im Webmailer gelöscht), legt der nächste Abgleich ein neues an.
+  - Ein Lieferant, ein Scanner mit „Scan to Mail“ oder Mitarbeitende leiten Belege an `belege@<domain>` weiter.
+- **Hochladen** in der Oberfläche (Ziehen und Ablegen) oder über die API.
+
+## Ablage, Aufbewahrung, Export
+
+- Originale unter `media/documents/originals` mit lesbaren Namen (`PAPERLESS_FILENAME_FORMAT` = Jahr/Korrespondent/Titel), Archivfassungen (PDF/A mit Textebene) unter `media/documents/archive`. Ohne Paperless lesbar; vollständiger Export mit Metadaten: `podman exec havora-dms-paperless document_exporter ../export` (Ziel `/srv/hv/dms/export`).
+- Änderungsprotokoll (`PAPERLESS_AUDIT_LOG_ENABLED`) in der Datenbank: wer wann welche Metadaten geändert hat.
+- Bearbeiten von PDFs (drehen, Seiten löschen) legt in Paperless-ngx 3 eine neue Version an; das Original bleibt erhalten.
+- Gelöschte Dokumente bleiben `dms.trash_days` Tage im Papierkorb. Danach sind sie nur noch in ZFS-Snapshots und im Backup (bashclub-zsync, Ziel ohne Löschrecht vom Server aus).
+- **GoBD:** Paperless allein ist kein revisionssicheres Archiv. Was Havora beiträgt und was der Kunde selbst regeln muss (Verfahrensdokumentation, Aufbewahrungsfristen, ersetzendes Scannen), steht in ADR 0029. Keine Rechtsberatung.
+
+## Container
+
+- `havora-dms-paperless`: Webserver, Worker, Zeitplaner und Eingangsordner in einem Container (s6-overlay), `Network=pasta` mit `169.254.1.3` für PostgreSQL, Valkey, Authelia und Stalwart, nur `127.0.0.1:8010`.
+  - Paperless läuft im Container als root, also als `hv-dms` ohne Rechte auf dem Host; alle Dateien auf den Datasets gehören `hv-dms`. Mit der UID 1000 des Images gehörten sie einer subuid, und root müsste im Eingangsordner mit `podman unshare` arbeiten.
+  - „Non-root“-Modus des Images (`USER_IS_NON_ROOT=true`): kein `usermod`/`chown` und kein `s6-setuidgid` beim Start. Die erste Fassung mit `USERMAP_UID=0` kopierte bei jedem Start ~450 MB des Images (usermod ändert alle Dateien im Home `/usr/src/paperless`), im E2E über eine Minute. Damit `ReadOnly=true`, `DropCapability=all` ohne Ausnahme, `NoNewPrivileges`. Die Variable ist eine interne Schnittstelle der s6-Skripte des Images (geprüft mit 3.4.1); bei neuen Linien prüft der Kurztest in freehold-images den Start.
+  - Arbeitsverzeichnis der OCR auf der Platte (`%h/scratch`), nicht im tmpfs (zählte gegen `MemoryMax`).
+  - Healthcheck `/accounts/login/` (braucht Django und die Datenbank), `Notify=healthy`, `HealthOnFailure=kill`, `HealthStartPeriod=600s` (erster Start mit Image und Migrationen), `StopTimeout=60`.
+  - `MemoryHigh=1280M`, `MemoryMax=1536M`; gemessen siehe unten.
+- Mit `dms.office.enabled`: `havora-dms-tika` (127.0.0.1:8011, read-only) und `havora-dms-gotenberg` (127.0.0.1:8012; Chromium ohne JavaScript, nur lokale Dateien), je `MemoryMax=768M`.
+- Zertifikate des Hosts eingebunden (`/etc/ssl/certs/ca-certificates.crt`), `REQUESTS_CA_BUNDLE` und `SSL_CERT_FILE` darauf (sonst nähme requests das Bündel von certifi).
+- Logs ins Journal (`LogOpt=tag=paperless-ngx` für den CrowdSec-Parser), kein Update-Check bei GitHub.
+
+## Branding
+
+Nur, was Paperless per Einstellung erlaubt, ohne Patch: `PAPERLESS_APP_TITLE` (`dms.title`) und mit havora-branding das Logo (`PAPERLESS_APP_LOGO`; `bin/branding` kopiert `logo-hell.svg` beim Start nach `media/logo/`). Hell und dunkel folgen in Paperless in der Vorgabe dem System. „Paperless-ngx“ mit Version und Link zum Projekt bleibt unten in der Seitenleiste.
+
+## Status und Monitoring
+
+`havora status` (und Checkmk über den Local-Check):
+
+- **Dokumentenarchiv:** Container aktiv, Anmeldeseite nur mit Anmeldung über Authelia (kein Passwortfeld), letzter Abgleich erfolgreich und jünger als 2 Stunden.
+- **Dokumentenarchiv Eingang:** Dateien, die seit über 30 Minuten im Eingangsordner liegen (nicht übernommen) → WARN mit Namen; Stand des Belegpostfachs.
+
+## Speicher (gemessen)
+
+Siehe PR-Bericht bzw. E2E (`tests/vm/run-e2e.sh`, Abschnitt „Messwerte“).
+
+## Bauen und testen
+
+```
+tests/run-in-container.sh                  # Lint, pytest, Paketbau, lintian, Installationstest (SUITE=trixie)
+tests/vm/eingabe.sh <arbeitsbereich> <ziel> # Pakete bauen (havora-dms, auf Wunsch havora-core, -postgres, -valkey), Testdateien
+tests/vm/run-e2e.sh <ziel> [--keep]        # als root auf dem Proxmox der Sandbox (VMID 9286)
+```
+
+## Offen
+
+Folgeaufgaben:
+- **Freigabe des Belegpostfachs für `havora-dms-belege` (havora-mail):** havora-mail kennt bisher nur Gruppen mit `mail` als gemeinsame Postfächer (Gruppenkonto, „Shared Folders/<gruppe>“). Das Belegpostfach ist ein Nutzerkonto, weil Paperless sich per IMAP mit Geräte-Passwort anmelden muss; ein Gruppenkonto kann das nicht. Nötig ist eine Freigabe eines Postfachs für eine AD-Gruppe (JMAP `shareWith` am Mailbox-Objekt, wie beim Firmenadressbuch) über eine Schnittstelle von havora-mail (z. B. `mail_shares` im Modulvertrag oder `havora-mail share`). Bis dahin bindet ein Verantwortlicher das Postfach mit einem eigenen Geräte-Passwort für `belege@` ein (`havora-mail device-password belege@<domain>`).
+- **Scanner per SMB („Scan to Folder“):** eigenes Modul havora-files (Freigabe `scan`, Entscheidung 2026-11-02), nicht hier; Geräte nur mit SMB1 schicken an `belege@<domain>`.
+
+Weiter offen (ADR 0029): Eingang aus einer OpenCloud-Freigabe, Geräte-Passwort nur für IMAP, logische Sicherung (Export) als Timer, Prüfsummen der Originale.
+
+Lizenz: AGPL-3.0-or-later (eigener Code); Paperless-ngx GPL-3.0 (Image unverändert).
