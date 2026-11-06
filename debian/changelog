@@ -1,3 +1,17 @@
+havora-dms (0.2.0) unstable; urgency=medium
+
+  * Abgleich: Admins der Antwortdatei (users mit admin: true) kommen je
+    einmal in dms.access.admin_group (havora-dms-admins), gemerkt in
+    /srv/hv/dms/.sync/admins.json; von Hand entfernte bleiben draußen,
+    noch nicht angelegte Konten folgen beim nächsten Lauf. sync.json mit
+    Liste admins.
+  * Kein Zugang (Authelia: access_denied, Konto in keiner Gruppe aus
+    dms.access): Caddy zeigt auf dem OIDC-Callback eine Hinweisseite mit
+    den berechtigten Gruppen und Abmelden beim SSO statt „Login
+    cancelled“ von Paperless.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 06 Nov 2026 01:13:35 +0100
+
 havora-dms (0.1.1) unstable; urgency=medium
 
   * Valkey aus havora-valkey (DB-Aufteilung, ADR 0030): Modul valkey in

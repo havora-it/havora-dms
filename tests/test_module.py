@@ -257,6 +257,20 @@ def test_proxy_admin_internal():
     assert text.count("reverse_proxy 127.0.0.1:8010") == 2
 
 
+def test_proxy_access_denied_page():
+    """Authelia weist Nicht-Mitglieder mit access_denied ab: Hinweisseite statt „Login cancelled“."""
+    text = render("proxy.caddy.j2")
+    assert "path /accounts/oidc/authelia/login/callback/" in text and "query error=access_denied" in text
+    assert META["oidc_clients"][0]["redirect_uris"][0].endswith("/accounts/oidc/authelia/login/callback/")
+    page = text.split("body `", 1)[1].split("`", 1)[0]
+    assert "havora-dms-users, havora-dms-admins" in page
+    assert 'href="https://sso.muster.de/logout?rd=https://dms.muster.de/"' in page
+    # Kein Platzhalter von Caddy im Text
+    assert "{" not in page and "}" not in page
+    # Hinweisseite vor dem allgemeinen handle
+    assert text.index("handle @dms_denied") < text.index("handle {")
+
+
 def test_crowdsec():
     acquis = yaml.safe_load(render("acquis.yaml.j2"))
     assert acquis == {"source": "journalctl", "journalctl_filter": ["CONTAINER_NAME=havora-dms-paperless"],
@@ -270,7 +284,7 @@ def test_crowdsec():
 
 def test_sync_json():
     data = json.loads(render("sync.json.j2"))
-    assert data == {"user_groups": ["havora-dms-users"], "admin_group": "havora-dms-admins",
+    assert data == {"user_groups": ["havora-dms-users"], "admin_group": "havora-dms-admins", "admins": [],
                     "url": "https://dms.muster.de",
                     "mailbox": {"address": "belege@muster.de", "account": "havora-belege",
                                 "imap_host": "mail.muster.de", "imap_port": 4993, "keyword": "havora-dms",
@@ -281,6 +295,11 @@ def test_sync_json():
     assert json.loads(render("sync.json.j2", cfg=off))["mailbox"] is None
     other = json.loads(render("sync.json.j2", cfg=config({"mail_import": {"address": "eingang"}})))
     assert other["mailbox"]["address"] == "eingang@muster.de" and other["mailbox"]["account"] == "havora-eingang"
+    # Admins der Antwortdatei (admin: true)
+    cfg = config()
+    cfg["users"] = [{"username": "admin.thorsten", "admin": True}, {"username": "erika"},
+                    {"username": "max", "admin": False}, {"username": "chefin", "admin": True}]
+    assert json.loads(render("sync.json.j2", cfg=cfg))["admins"] == ["admin.thorsten", "chefin"]
 
 
 # --- bin/branding -----------------------------------------------------------
@@ -450,6 +469,32 @@ def test_sync_creates_and_reuses(fakes):
     assert " add " not in log and "device-password" not in log
     assert json.loads((tmp / "spec.json").read_text())["mailbox"]["password"] == stored["password"]
     assert "nicht prüfbar" in json.loads((home / ".sync/state.json").read_text())["mailbox"]["note"]
+
+
+def test_sync_adds_admins_once(fakes):
+    """Admins der Antwortdatei einmal in havora-dms-admins; von Hand entfernt bleibt entfernt."""
+    env, conf, home, tmp = fakes
+    data = json.loads(conf.read_text())
+    data["admins"] = ["admin.thorsten", "neu.admin"]
+    conf.write_text(json.dumps(data))
+    (tmp / "ad").write_text("user admin.thorsten\n")
+    done = run_sync(fakes)
+    assert done.returncode == 0, done.stderr
+    log = (tmp / "log").read_text()
+    assert "samba-tool group addmembers havora-dms-admins admin.thorsten" in log
+    assert "addmembers havora-dms-admins neu.admin" not in log      # gibt es im AD noch nicht
+    assert "aufgenommen: admin.thorsten" in done.stdout
+    assert json.loads((home / ".sync/state.json").read_text())["admins_added"] == ["admin.thorsten"]
+    # Nächster Lauf: neu.admin inzwischen angelegt; admin.thorsten nicht noch einmal
+    (tmp / "ad").write_text((tmp / "ad").read_text() + "user neu.admin\n")
+    (tmp / "log").write_text("")
+    assert run_sync(fakes).returncode == 0
+    log = (tmp / "log").read_text()
+    assert "addmembers havora-dms-admins neu.admin" in log and "admin.thorsten" not in log
+    assert json.loads((home / ".sync/admins.json").read_text()) == ["admin.thorsten", "neu.admin"]
+    (tmp / "log").write_text("")
+    assert run_sync(fakes).returncode == 0
+    assert "listmembers" not in (tmp / "log").read_text()
 
 
 def test_sync_without_mailbox(fakes):
