@@ -71,7 +71,7 @@ notices:
       Office-Dokumente und Mails als PDF (Tika und Gotenberg): etwa 1 GB
       RAM zusätzlich
 # Kacheln im Dashboard start.<domain>/portal/ (havora-proxy >= 0.17.0,
-# Modulvertrag portal ab havora-core 0.61.0)
+# Modulvertrag portal ab havora-core 0.66.0)
 portal:
   - id: dokumente
     title: {de: Dokumente, en: Documents}
