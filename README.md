@@ -120,4 +120,4 @@ Lizenz: AGPL-3.0-or-later (eigener Code); Paperless-ngx GPL-3.0 (Image unveränd
 
 ## Dashboard
 
-Ab 0.3.0 meldet das Modul Kacheln für das Dashboard unter `start.<domain>/portal/` an (`portal` in `module.yaml`, Modulvertrag aus havora-core 0.66.0, Darstellung havora-proxy 0.17.0): Dokumente (Dienste). Gäste sehen keine Kacheln.
+Ab 0.3.0 meldet das Modul Kacheln für das Dashboard unter `start.<domain>/portal/` an (`portal` in `module.yaml`, Modulvertrag aus havora-core 0.67.0, Darstellung havora-proxy 0.17.0): Dokumente (Dienste). Gäste sehen keine Kacheln.
