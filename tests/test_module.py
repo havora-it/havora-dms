@@ -398,6 +398,10 @@ def test_status_problems(tmp_path):
 # --- bin/sync ---------------------------------------------------------------
 FAKE_SAMBA = """#!/bin/sh
 echo "$*" >>"$LOG"
+if [ "$1" = ldbsearch ]; then
+	cat "$LDIF" 2>/dev/null
+	exit 0
+fi
 case "$1 $2 $3" in
 "samba-tool group show") grep -qx "group $4" "$STATE" 2>/dev/null ;;
 "samba-tool user show") grep -qx "user $4" "$STATE" 2>/dev/null ;;
@@ -414,7 +418,11 @@ FAKE_EXEC = """#!/bin/sh
 echo "exec $*" >>"$LOG"
 cat >"$SPEC"
 echo "41 objects imported automatically"
-echo '{"groups": {"havora-dms-users": "neu"}, "mailbox": ["Mailkonto neu"], "missing_permissions": []}'
+if [ -s "$RESULT" ]; then
+	cat "$RESULT"
+else
+	echo '{"groups": {"havora-dms-users": "neu"}, "mailbox": ["Mailkonto neu"], "missing_permissions": []}'
+fi
 """
 
 
@@ -429,7 +437,8 @@ def fakes(tmp_path):
     home.mkdir()
     env = dict(os.environ, HAVORA_SAMBA_EXEC=str(bindir / "samba"), HAVORA_MAIL_CLI=str(bindir / "mail"),
                HAVORA_DMS_EXEC=str(bindir / "exec"), HAVORA_DMS_HOME=str(home), LOG=str(tmp_path / "log"),
-               STATE=str(tmp_path / "ad"), SPEC=str(tmp_path / "spec.json"))
+               STATE=str(tmp_path / "ad"), SPEC=str(tmp_path / "spec.json"), LDIF=str(tmp_path / "ldif"),
+               RESULT=str(tmp_path / "result.json"))
     conf = tmp_path / "sync.json"
     conf.write_text(render("sync.json.j2").replace("mail.muster.de", "localhost"))
     return env, conf, home, tmp_path
@@ -515,6 +524,72 @@ def test_sync_failure_state(fakes):
     assert done.returncode == 1 and "Einrichtung in Paperless gescheitert" in done.stderr
     state = json.loads((home / ".sync/state.json").read_text())
     assert state["ok"] is False and "kaputt" in state["error"]
+
+
+LDIF_USERS = """# record 1
+dn: CN=Anna Alt,CN=Users,DC=ad,DC=muster,DC=de
+sAMAccountName: anna.alt
+mail: anna.alt@muster.de
+userAccountControl: 514
+
+# record 2
+dn: CN=Ben Bleibt,CN=Users,DC=ad,DC=muster,DC=de
+sAMAccountName: ben
+mail: ben@muster.de
+userAccountControl: 512
+
+# record 3
+dn: CN=Carla,CN=Users,DC=ad,DC=muster,DC=de
+sAMAccountName:: Y2FybGEuw7Zk
+userAccountControl: 66050
+"""
+
+
+def test_sync_locks_disabled_accounts(fakes):
+    """Gesperrte AD-Konten gehen an Paperless; gemerkt wird, wen der Lauf gesperrt hat."""
+    env, conf, home, tmp = fakes
+    (tmp / "ldif").write_text(LDIF_USERS)
+    (tmp / "result.json").write_text(json.dumps({
+        "groups": {}, "mailbox": [], "missing_permissions": [],
+        "locked": [{"user": "anna.alt", "ad": "anna.alt"}], "revoked": {"anna.alt": {"tokens": 1, "sessions": 2}},
+        "reactivated": []}))
+    done = run_sync(fakes)
+    assert done.returncode == 0, done.stderr
+    assert "ldbsearch -H /var/lib/samba/private/sam.ldb (sAMAccountType=805306368)" in (tmp / "log").read_text()
+    spec = json.loads((tmp / "spec.json").read_text())
+    assert spec["disabled_accounts"] == [{"username": "anna.alt", "email": "anna.alt@muster.de"},
+                                         {"username": "carla.öd", "email": ""}]
+    assert spec["reactivate"] == []
+    assert json.loads((home / ".sync/locked.json").read_text()) == [{"user": "anna.alt", "ad": "anna.alt"}]
+    # Konto wieder frei: Paperless-Nutzer zurück, locked.json leer
+    (tmp / "ldif").write_text(LDIF_USERS.replace("userAccountControl: 514", "userAccountControl: 512"))
+    (tmp / "result.json").write_text(json.dumps({
+        "groups": {}, "mailbox": [], "missing_permissions": [], "locked": [], "revoked": {},
+        "reactivated": [{"user": "anna.alt", "ad": "anna.alt"}]}))
+    assert run_sync(fakes).returncode == 0
+    spec = json.loads((tmp / "spec.json").read_text())
+    assert spec["reactivate"] == [{"user": "anna.alt", "ad": "anna.alt"}]
+    assert [a["username"] for a in spec["disabled_accounts"]] == ["carla.öd"]
+    assert json.loads((home / ".sync/locked.json").read_text()) == []
+
+
+def test_sync_keeps_lock_when_ad_account_gone(fakes):
+    """Gelöschtes AD-Konto: Paperless-Nutzer bleibt inaktiv."""
+    env, conf, home, tmp = fakes
+    (home / ".sync").mkdir(mode=0o700)
+    (home / ".sync/locked.json").write_text(json.dumps([{"user": "weg", "ad": "weg"}]))
+    (tmp / "ldif").write_text(LDIF_USERS)
+    assert run_sync(fakes).returncode == 0
+    assert json.loads((tmp / "spec.json").read_text())["reactivate"] == []
+    assert json.loads((home / ".sync/locked.json").read_text()) == [{"user": "weg", "ad": "weg"}]
+
+
+def test_sync_ad_unreachable_changes_nothing(fakes):
+    env, conf, home, tmp = fakes
+    (tmp / "bin" / "samba").write_text("#!/bin/sh\necho 'ldb: kein DC' >&2\nexit 1\n")
+    done = run_sync(fakes)
+    assert done.returncode == 1
+    assert not (tmp / "spec.json").exists()
 
 
 def test_setup_script_syntax():

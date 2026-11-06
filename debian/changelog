@@ -1,3 +1,16 @@
+havora-dms (0.4.0) unstable; urgency=medium
+
+  * Gesperrte AD-Konten (ADR 0034, A7/A8): Der Abgleich liest alle
+    Nutzerkonten aus dem AD und setzt Paperless-Nutzer mit gleichem
+    Nutzernamen oder gleicher Mailadresse auf inaktiv; API-Tokens und offene
+    Sitzungen werden gelöscht. Selbst gesperrte Nutzer stehen in
+    /srv/hv/dms/.sync/locked.json und werden wieder aktiv, sobald das
+    AD-Konto freigegeben ist; von Hand deaktivierte bleiben inaktiv. Ist das
+    AD nicht lesbar, ändert der Lauf nichts.
+  * havora-dms-sync.timer alle 15 Minuten statt stündlich.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 06 Nov 2026 16:00:00 +0100
+
 havora-dms (0.3.0) unstable; urgency=medium
 
   * Kacheln für das Dashboard unter start.<domain> (Modulvertrag portal,

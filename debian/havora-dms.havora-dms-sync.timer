@@ -4,7 +4,8 @@ Description=Havora Workspace: Dokumentenarchiv regelmäßig abgleichen
 [Timer]
 OnActiveSec=1min
 OnBootSec=5min
-OnUnitActiveSec=1h
+# 15 min: gesperrte AD-Konten verlieren Tokens und Sitzungen bald (ADR 0034)
+OnUnitActiveSec=15min
 Unit=havora-dms-sync.service
 
 [Install]
