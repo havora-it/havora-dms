@@ -49,7 +49,7 @@ Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
 ## Anmeldung und Rechte
 
 - **Nur SSO:** `PAPERLESS_DISABLE_REGULAR_LOGIN`, `PAPERLESS_REDIRECT_LOGIN_TO_SSO`: Die Anmeldeseite schickt sofort zu Authelia (OIDC über django-allauth, Anbieter-ID `authelia`, PKCE, `client_secret_basic`). Selbstregistrierung aus; Konten legt Paperless bei der ersten Anmeldung an (`PAPERLESS_SOCIAL_AUTO_SIGNUP`).
-- **Wer darf:** Authelia lässt nur Mitglieder von `dms.access.user_groups` und `admin_group` durch (auch verschachtelt, eigene Policy `havora_dms` mit `two_factor`); alle anderen bekommen `access_denied`, Paperless sieht sie nie. Die Gruppen legt der Abgleich im AD an, falls sie fehlen (leer).
+- **Wer darf:** Authelia lässt nur Mitglieder von `dms.access.user_groups` und `admin_group` durch (auch verschachtelt, eigene Policy `havora_dms` mit `two_factor`); alle anderen bekommen `access_denied`, Paperless sieht sie nie. Statt „Login cancelled“ von Paperless zeigt Caddy dann eine Hinweisseite (Callback `/accounts/oidc/authelia/login/callback/` mit `error=access_denied`): Kein Zugang, welche Gruppen berechtigt sind, Link zum Abmelden beim SSO. Die Gruppen legt der Abgleich im AD an, falls sie fehlen (leer). **Admins der Antwortdatei** (`users` mit `admin: true`) nimmt der Abgleich je einmal in `admin_group` auf (gemerkt in `/srv/hv/dms/.sync/admins.json`): Wer dort von Hand entfernt wird, bleibt draußen; ein Konto, das es im AD noch nicht gibt, folgt beim nächsten Lauf.
 - **Gruppen in Paperless folgen dem AD:** Bei jeder Anmeldung setzt Paperless die Gruppen des Nutzers auf die AD-Gruppen aus dem Claim `groups`, die es in Paperless gibt (`PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS`). Der Abgleich legt die Gruppen aus `dms.access` in Paperless an:
   - Nutzergruppen: Dokumente, Tags, Korrespondenten, Dokumenttypen, Speicherpfade, Notizen und eigene Felder ansehen, anlegen, ändern; gespeicherte Ansichten, Freigaben und eigene Einstellungen auch löschen; Verlauf (Änderungsprotokoll) ansehen. **Kein Löschen von Dokumenten.**
   - `admin_group`: alle Rechte; zugleich Superuser (`PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP`), bei jeder Anmeldung nach dem AD gesetzt bzw. entzogen. Das hebt auch die Sonderregel von Paperless auf, nach der der erste Nutzer einer frischen Installation Superuser wird.
@@ -120,4 +120,4 @@ Lizenz: AGPL-3.0-or-later (eigener Code); Paperless-ngx GPL-3.0 (Image unveränd
 
 ## Dashboard
 
-Ab 0.2.0 meldet das Modul Kacheln für das Dashboard unter `start.<domain>/portal/` an (`portal` in `module.yaml`, Modulvertrag aus havora-core 0.66.0, Darstellung havora-proxy 0.17.0): Dokumente (Dienste). Gäste sehen keine Kacheln.
+Ab 0.3.0 meldet das Modul Kacheln für das Dashboard unter `start.<domain>/portal/` an (`portal` in `module.yaml`, Modulvertrag aus havora-core 0.66.0, Darstellung havora-proxy 0.17.0): Dokumente (Dienste). Gäste sehen keine Kacheln.
