@@ -1,11 +1,12 @@
 havora-dms (0.3.0) unstable; urgency=medium
 
-<<<<<<< HEAD
   * Kacheln für das Dashboard unter start.<domain> (Modulvertrag portal,
     havora-core 0.66.0, Darstellung havora-proxy 0.17.0): Dokumente (Dienste).
 
- -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 06 Nov 2026 12:00:00 +0100
-=======
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 06 Nov 2026 13:00:00 +0100
+
+havora-dms (0.2.0) unstable; urgency=medium
+
   * Abgleich: Admins der Antwortdatei (users mit admin: true) kommen je
     einmal in dms.access.admin_group (havora-dms-admins), gemerkt in
     /srv/hv/dms/.sync/admins.json; von Hand entfernte bleiben draußen,
@@ -17,7 +18,6 @@ havora-dms (0.3.0) unstable; urgency=medium
     cancelled“ von Paperless.
 
  -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 06 Nov 2026 01:13:35 +0100
->>>>>>> origin/main
 
 havora-dms (0.1.1) unstable; urgency=medium
 
