@@ -9,7 +9,14 @@ JSON mit dem Ergebnis.
 
 Eingabe:
   {"user_groups": [...], "admin_group": "...",
-   "mailbox": null | {"address", "imap_host", "imap_port", "password", "keyword"}}
+   "mailbox": null | {"address", "imap_host", "imap_port", "password", "keyword"},
+   "disabled_accounts": [{"username", "email"}],   gesperrte AD-Konten
+   "reactivate": [{"user", "ad"}]}                  von uns gesperrt, AD wieder frei
+
+Gesperrte AD-Konten (ADR 0034, A7/A8): Nutzer mit gleichem Nutzernamen
+(ohne Groß/Klein) oder gleicher Mailadresse werden inaktiv, API-Tokens und
+Sitzungen gelöscht. Ausgabe "locked" nennt nur die, die dieser Lauf
+deaktiviert hat (bin/sync merkt sie sich), "revoked" Anzahlen je Nutzer.
 
 Rechte der Nutzergruppen: ansehen, hochladen, Metadaten bearbeiten, Notizen,
 gespeicherte Ansichten und Freigaben, aber keine Dokumente, Tags,
@@ -20,8 +27,10 @@ alle Rechte; Superuser wird sie über PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GR
 import json
 import sys
 
-from django.contrib.auth.models import Group, Permission
+from django.contrib.auth.models import Group, Permission, User
+from django.contrib.sessions.models import Session
 from django.db import transaction
+from django.utils import timezone
 from paperless_mail.models import MailAccount, MailRule
 
 # Rechte (app_label, codename) der Nutzergruppen
@@ -116,9 +125,68 @@ def remove_mailbox():
     return ["Mailkonto entfernt"] if deleted else []
 
 
+def sessions_of(user_ids):
+    """Offene Sitzungen (Datenbank-Backend) der Nutzer mit diesen IDs."""
+    wanted = {str(i) for i in user_ids}
+    found = []
+    for session in Session.objects.filter(expire_date__gte=timezone.now()):
+        try:
+            data = session.get_decoded()
+        except Exception:   # noqa: BLE001 – unlesbare Sitzung: übergehen
+            continue
+        if str(data.get("_auth_user_id")) in wanted:
+            found.append(session)
+    return found
+
+
+def tokens_of(user):
+    try:
+        from rest_framework.authtoken.models import Token
+    except ImportError:
+        return []
+    return list(Token.objects.filter(user=user))
+
+
+def matching_users(account):
+    users = list(User.objects.filter(username__iexact=account["username"]))
+    if account.get("email"):
+        users += [u for u in User.objects.filter(email__iexact=account["email"]) if u not in users]
+    return users
+
+
+def lock_disabled(accounts):
+    """Nutzer gesperrter AD-Konten inaktiv, Tokens und Sitzungen weg."""
+    locked, revoked = [], {}
+    for account in accounts:
+        for user in matching_users(account):
+            tokens = tokens_of(user)
+            sessions = sessions_of([user.pk])
+            for obj in tokens + sessions:
+                obj.delete()
+            if user.is_active:
+                user.is_active = False
+                user.save(update_fields=["is_active"])
+                locked.append({"user": user.username, "ad": account["username"]})
+            if tokens or sessions:
+                revoked[user.username] = {"tokens": len(tokens), "sessions": len(sessions)}
+    return locked, revoked
+
+
+def reactivate(entries):
+    back = []
+    for entry in entries:
+        user = User.objects.filter(username=entry["user"]).first()
+        if user is not None and not user.is_active:
+            user.is_active = True
+            user.save(update_fields=["is_active"])
+        back.append({"user": entry["user"], "ad": entry["ad"]})
+    return back
+
+
 def main():
     spec = json.load(sys.stdin)
-    result = {"groups": {}, "mailbox": None, "missing_permissions": []}
+    result = {"groups": {}, "mailbox": None, "missing_permissions": [], "locked": [], "revoked": {},
+              "reactivated": []}
     user_perms, missing = permissions(USER_PERMISSIONS)
     result["missing_permissions"] = missing
     all_perms = list(Permission.objects.all())
@@ -131,6 +199,10 @@ def main():
             result["mailbox"] = ensure_mailbox(spec["mailbox"])
         else:
             result["mailbox"] = remove_mailbox()
+        # Erst freigeben, dann sperren: Ein Nutzer, der zu einem anderen
+        # gesperrten Konto passt (gleiche Mailadresse), bleibt so gesperrt
+        result["reactivated"] = reactivate(spec.get("reactivate") or [])
+        result["locked"], result["revoked"] = lock_disabled(spec.get("disabled_accounts") or [])
     print(json.dumps(result, ensure_ascii=False))
 
 

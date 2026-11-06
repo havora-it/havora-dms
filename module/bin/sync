@@ -15,6 +15,12 @@
    abweist (z. B. im Webmailer gelöscht), ersetzt der Abgleich.
 3. Paperless (lib/paperless_setup.py per podman exec im Container):
    Gruppen mit Rechten, Mailkonto und Regel des Belegpostfachs.
+4. Gesperrte AD-Konten (ADR 0034, A7/A8): Nutzer in Paperless mit gleichem
+   Nutzernamen oder gleicher Mailadresse werden inaktiv, ihre API-Tokens
+   und Sitzungen gelöscht. Wer so gesperrt wurde, steht in
+   /srv/hv/dms/.sync/locked.json und wird wieder aktiv, sobald das AD-Konto
+   wieder freigegeben ist; von Hand in Paperless deaktivierte Nutzer
+   bleiben inaktiv.
 
 Ergebnis in /srv/hv/dms/.sync/state.json (für bin/status). Einstellungen aus
 /etc/havora/dms-sync.json (von havora apply, ohne Secrets).
@@ -23,6 +29,7 @@ Aufruf: sync [--config DATEI]
 Umgebung für Tests: HAVORA_SAMBA_EXEC, HAVORA_MAIL_CLI, HAVORA_DMS_HOME,
 HAVORA_DMS_EXEC (ersetzt „podman exec“ beim Dienstnutzer).
 """
+import base64
 import datetime
 import imaplib
 import json
@@ -42,6 +49,10 @@ MAIL_CLI = os.environ.get("HAVORA_MAIL_CLI", "/usr/sbin/havora-mail")
 USER = "hv-dms"
 CONTAINER = "havora-dms-paperless"
 SETUP = "/havora/paperless_setup.py"
+SAM = "/var/lib/samba/private/sam.ldb"
+# Normale Nutzerkonten im AD; Bit 2 von userAccountControl: gesperrt
+NORMAL_USER = "(sAMAccountType=805306368)"
+UF_ACCOUNTDISABLE = 0x2
 DEVICE_NAME = "Dokumentenarchiv (Belegabruf)"
 
 
@@ -103,6 +114,70 @@ def ensure_account(box):
           "--description", "Havora: Dienstpostfach des Dokumentenarchivs (havora-dms), keine Anmeldung")
     samba("samba-tool", "user", "setexpiry", account, "--noexpiry")
     return True
+
+
+def parse_ldif(text):
+    """Einträge als Liste von {attribut klein: [werte]} (Base64 dekodiert, Umbrüche zusammengefügt)."""
+    lines = []
+    for line in text.splitlines():
+        if line.startswith(" ") and lines:
+            lines[-1] += line[1:]
+        else:
+            lines.append(line)
+    entries, entry = [], None
+    for line in lines:
+        if line.startswith("#") or ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        if value.startswith(": "):
+            value = base64.b64decode(value[2:]).decode(errors="replace")
+        else:
+            value = value.strip()
+        key = key.lower()
+        if key == "dn":
+            entry = {}
+            entries.append(entry)
+        elif entry is not None:
+            entry.setdefault(key, []).append(value)
+    return entries
+
+
+def ad_accounts():
+    """Nutzerkonten im AD: {nutzername klein: {"username", "email", "disabled"}}."""
+    out = samba("ldbsearch", "-H", SAM, NORMAL_USER, "sAMAccountName", "mail", "userAccountControl")
+    accounts = {}
+    for entry in parse_ldif(out.stdout):
+        name = (entry.get("samaccountname") or [""])[0]
+        if not name:
+            continue
+        try:
+            uac = int((entry.get("useraccountcontrol") or ["0"])[0])
+        except ValueError:
+            uac = 0
+        accounts[name.lower()] = {"username": name, "email": (entry.get("mail") or [""])[0],
+                                  "disabled": bool(uac & UF_ACCOUNTDISABLE)}
+    return accounts
+
+
+def lock_spec(accounts):
+    """Gesperrte Konten und die wieder freizugebenden Paperless-Nutzer (aus locked.json)."""
+    disabled = [{"username": a["username"], "email": a["email"]}
+                for a in sorted(accounts.values(), key=lambda a: a["username"].lower()) if a["disabled"]]
+    locked = read_json(STATE_DIR / "locked.json") or []
+    reactivate = [entry for entry in locked
+                  if (acc := accounts.get(entry["ad"].lower())) is not None and not acc["disabled"]]
+    return disabled, reactivate, locked
+
+
+def update_locked(locked, result):
+    """locked.json nach dem Lauf: neu gesperrte dazu, wieder freigegebene heraus."""
+    back = {entry["user"] for entry in result.get("reactivated") or []}
+    kept = [entry for entry in locked if entry["user"] not in back]
+    known = {entry["user"] for entry in kept}
+    kept += [{"user": entry["user"], "ad": entry["ad"]} for entry in result.get("locked") or []
+             if entry["user"] not in known]
+    if kept != locked:
+        write_json(STATE_DIR / "locked.json", kept)
 
 
 def read_json(path):
@@ -198,9 +273,10 @@ def podman_exec(args, data):
     return run(cmd, input=json.dumps(data), env=env, timeout=600, cwd="/")
 
 
-def paperless_setup(conf, password):
+def paperless_setup(conf, password, disabled=(), reactivate=()):
     box = conf.get("mailbox")
-    spec = {"user_groups": conf["user_groups"], "admin_group": conf["admin_group"], "mailbox": None}
+    spec = {"user_groups": conf["user_groups"], "admin_group": conf["admin_group"], "mailbox": None,
+            "disabled_accounts": list(disabled), "reactivate": list(reactivate)}
     if box:
         spec["mailbox"] = {"address": box["address"], "imap_host": box["imap_host"],
                            "imap_port": box["imap_port"], "password": password, "keyword": box["keyword"]}
@@ -224,6 +300,9 @@ def container_active():
 
 def sync(conf):
     report = {"groups_created": [], "admins_added": [], "mailbox": None, "paperless": None}
+    # Erst das AD lesen: Ist es nicht erreichbar, bricht der Lauf ab, bevor
+    # in Paperless etwas geschieht
+    disabled, reactivate, locked = lock_spec(ad_accounts())
     for name in dict.fromkeys(conf["user_groups"] + [conf["admin_group"]]):
         if ensure_group(name):
             report["groups_created"].append(name)
@@ -242,7 +321,8 @@ def sync(conf):
         report["mailbox"] = {"address": box["address"], "account_created": created, "note": note}
     if not container_active():
         raise SyncError(f"{CONTAINER}.service nicht aktiv (systemctl --user -M {USER}@ status {CONTAINER})")
-    report["paperless"] = paperless_setup(conf, password)
+    report["paperless"] = paperless_setup(conf, password, disabled, reactivate)
+    update_locked(locked, report["paperless"])
     return report
 
 
