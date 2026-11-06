@@ -3,6 +3,10 @@
 
 1. AD: Gruppen aus dms.access (user_groups, admin_group) anlegen, falls sie
    fehlen (leer; samba-tool über havora-samba-exec).
+   Admins der Antwortdatei (users mit admin: true) nimmt er je einmal in
+   admin_group auf (gemerkt in /srv/hv/dms/.sync/admins.json): Wer dort
+   von Hand entfernt wird, bleibt draußen. Ein Konto, das es im AD noch
+   nicht gibt, folgt beim nächsten Lauf.
 2. Mit havora-mail und dms.mail_import: AD-Gruppe der Verantwortlichen
    (dms.mail_import.reviewers_group, prüfen den Spamordner), Dienstkonto havora-<adresse> mit
    Mailadresse <adresse>@<domain> (Zufallspasswort, läuft nicht ab) und ein
@@ -66,6 +70,27 @@ def ensure_group(name, description="Havora: Zugang zum Dokumentenarchiv (havora-
         return False
     samba("samba-tool", "group", "add", name, f"--description={description}")
     return True
+
+
+def add_admins(conf):
+    """Admins (users mit admin: true) einmal in admin_group; Liste der neu aufgenommenen."""
+    path = STATE_DIR / "admins.json"
+    done = set(read_json(path) or [])
+    pending = [name for name in conf.get("admins") or [] if name not in done]
+    if not pending:
+        return []
+    group = conf["admin_group"]
+    members = {m.strip().lower() for m in samba("samba-tool", "group", "listmembers", group).stdout.splitlines()}
+    added = []
+    for name in pending:
+        if name.lower() not in members:
+            if samba("samba-tool", "user", "show", name, check=False).returncode != 0:
+                continue        # noch nicht angelegt (havora-identity): nächster Lauf
+            samba("samba-tool", "group", "addmembers", group, name)
+            added.append(name)
+        done.add(name)
+    write_json(path, sorted(done))
+    return added
 
 
 def ensure_account(box):
@@ -198,10 +223,11 @@ def container_active():
 
 
 def sync(conf):
-    report = {"groups_created": [], "mailbox": None, "paperless": None}
+    report = {"groups_created": [], "admins_added": [], "mailbox": None, "paperless": None}
     for name in dict.fromkeys(conf["user_groups"] + [conf["admin_group"]]):
         if ensure_group(name):
             report["groups_created"].append(name)
+    report["admins_added"] = add_admins(conf)
     password = None
     box = conf.get("mailbox")
     if box:
@@ -238,7 +264,9 @@ def main(argv):
     write_json(STATE_DIR / "state.json", {"time": now, "ok": True, **report})
     groups = ", ".join(report["groups_created"]) or "keine"
     box = report["mailbox"]
+    admins = ", ".join(report["admins_added"])
     print(f"Dokumentenarchiv: AD-Gruppen neu: {groups}; "
+          + (f"in {conf['admin_group']} aufgenommen: {admins}; " if admins else "")
           + (f"Belegpostfach {box['address']}: {box['note']}; " if box else "kein Belegpostfach; ")
           + f"Paperless: {json.dumps(report['paperless'], ensure_ascii=False)}")
     return 0
