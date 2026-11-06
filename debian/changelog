@@ -1,3 +1,10 @@
+havora-dms (0.2.0) unstable; urgency=medium
+
+  * Kacheln für das Dashboard unter start.<domain> (Modulvertrag portal,
+    havora-core 0.61.0, Darstellung havora-proxy 0.17.0): Dokumente (Dienste).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 06 Nov 2026 12:00:00 +0100
+
 havora-dms (0.1.1) unstable; urgency=medium
 
   * Valkey aus havora-valkey (DB-Aufteilung, ADR 0030): Modul valkey in
