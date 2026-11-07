@@ -41,6 +41,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+# havora.safefs aus havora-core (>= 0.79.0): ~/.sync liegt im Home des
+# Dienstnutzers, der dort Einträge durch Symlinks ersetzen kann
+sys.path.insert(0, os.environ.get("HAVORA_CORE_LIB", "/usr/share/havora-core"))
+from havora import safefs  # noqa: E402
+
 CONFIG = Path("/etc/havora/dms-sync.json")
 HOME = Path(os.environ.get("HAVORA_DMS_HOME", "/srv/hv/dms"))
 STATE_DIR = HOME / ".sync"
@@ -181,20 +186,20 @@ def update_locked(locked, result):
 
 
 def read_json(path):
+    """Zustand aus ~/.sync; nur Dateien von root zählen (das Home gehört dem Dienstnutzer)."""
+    st = safefs.stat(str(path))
+    if st is None or st.st_uid != 0:
+        return None
     try:
-        return json.loads(path.read_text())
+        return json.loads(safefs.read_text(str(path)))
     except FileNotFoundError:
         return None
 
 
 def write_json(path, data):
-    STATE_DIR.mkdir(mode=0o700, exist_ok=True)
-    os.chmod(STATE_DIR, 0o700)
-    tmp = path.with_suffix(".neu")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    """Atomar über havora.safefs: .sync gehört root (0700), kein Folgen von Symlinks."""
+    safefs.ensure_dir(str(STATE_DIR), 0o700, 0, 0)
+    safefs.write_file(str(path), json.dumps(data, ensure_ascii=False, indent=2), 0o600, 0, 0)
 
 
 class _Imap(imaplib.IMAP4_SSL):

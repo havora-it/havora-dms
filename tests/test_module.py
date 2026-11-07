@@ -142,7 +142,7 @@ def test_debian_depends_shared_services():
     control = (ROOT / "debian" / "control").read_text()
     depends = re.search(r"^Depends:(.*(?:\n .*)*)", control, re.M).group(1)
     assert "havora-postgres (>= 0.4.0)" in depends and "havora-valkey (>= 0.1.0)" in depends
-    assert "havora-core (>= 0.33.0)" in depends
+    assert "havora-core (>= 0.79.0)" in depends
     assert "havora-db" not in depends
 
 
