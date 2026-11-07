@@ -349,7 +349,7 @@ def step_mail(word):
 
 
 def imap_box(box):
-    password = json.loads(Path("/srv/hv/dms/.sync/mailbox.json").read_text())["password"]
+    password = json.loads(Path("/var/lib/havora/secrets/dms_mailbox.json").read_text())["password"]
 
     class Imap(imaplib.IMAP4_SSL):
         def _create_socket(self, timeout):
