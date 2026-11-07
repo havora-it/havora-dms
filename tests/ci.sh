@@ -11,7 +11,11 @@ DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends \
 	python3-yaml debhelper devscripts lintian fakeroot >/dev/null
 cp -a "$src" /build && cd /build
 sh tests/lint.sh
-python3 -m pytest -q -p no:cacheprovider tests
+# havora.safefs aus havora-core (>= 0.79.0) für die Tests: Klon von
+# freehold-core (HAVORA_CORE_SRC; der Workflow klont main, lokal
+# tests/run-in-container.sh mit HAVORA_CORE_SRC)
+PYTHONPATH="${HAVORA_CORE_SRC:?HAVORA_CORE_SRC fehlt: Klon von freehold-core (havora.safefs)}" HAVORA_CORE_LIB="$HAVORA_CORE_SRC" \
+	python3 -m pytest -q -p no:cacheprovider tests
 dpkg-buildpackage -us -uc -b >/dev/null
 lintian --fail-on error,warning ../havora-dms_*.deb
 # Platzhalter für havora-core, havora-host, havora-postgres, havora-valkey

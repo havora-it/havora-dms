@@ -1,3 +1,16 @@
+havora-dms (0.4.1) unstable; urgency=medium
+
+  * Abgleich (Timer, root): Zustand in ~/.sync über havora.safefs
+    (havora-core >= 0.79.0). .sync gehört root (0700), Dateien werden atomar
+    mit zufälliger Temp-Datei geschrieben, ohne Symlinks zu folgen; bisher
+    folgten mkdir, chmod und die Temp-Datei *.neu (O_TRUNC ohne O_NOFOLLOW)
+    einem Symlink, den der Dienstnutzer in seinem Home anlegen kann.
+    Gelesen werden nur Dateien von root (keine untergeschobenen Zustände).
+  * Tests: Angriffstests mit Symlinks (als root im CI-Container); die CI
+    holt dafür freehold-core (HAVORA_CORE_SRC).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sat, 07 Nov 2026 19:20:09 +0100
+
 havora-dms (0.4.0) unstable; urgency=medium
 
   * Gesperrte AD-Konten (ADR 0034, A7/A8): Der Abgleich liest alle
