@@ -1,3 +1,25 @@
+havora-dms (0.5.0) unstable; urgency=medium
+
+  * Zustand des Abgleichs (admins.json, locked.json, state.json) zieht aus
+    dem Home des Dienstnutzers (/srv/hv/dms/.sync) nach /var/lib/havora-dms
+    (root, 0700, StateDirectory der Unit havora-dms-sync.service), wie bei
+    havora-chat und havora-meet. Lesen und Schreiben über havora.safefs,
+    gelesen werden weiter nur Dateien von root.
+  * Das Geräte-Passwort des Belegpostfachs (bisher .sync/mailbox.json) ist
+    ein Secret und bleibt auf den verschlüsselten Daten:
+    /var/lib/havora/secrets/dms_mailbox.json (0600 root). Abgelegt bzw.
+    gelesen nur, wenn /var/lib/havora eingehängt ist; sonst bricht der
+    Abgleich mit Fehler ab, statt das Secret auf das Root-Dataset zu legen.
+  * Umzug beim ersten Lauf nach dem Update: Der alte Zustand wird nur
+    übernommen, wenn .sync root gehört, für andere nicht beschreibbar ist und
+    nur reguläre Dateien von root (ein harter Link, gültiges JSON) enthält;
+    sonst wird er verworfen (der Abgleich legt dann u. a. ein neues
+    Geräte-Passwort an). Der alte Ort wird in jedem Fall per Deskriptor
+    entfernt, ohne Symlinks zu folgen.
+  * bin/status liest Zustand und Geräte-Passwort von den neuen Orten.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sun, 08 Nov 2026 10:00:00 +0100
+
 havora-dms (0.4.1) unstable; urgency=medium
 
   * Abgleich (Timer, root): Zustand in ~/.sync über havora.safefs

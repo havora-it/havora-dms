@@ -14,7 +14,9 @@ Dokumentenarchiv Eingang: Dateien, die seit mehr als 30 Minuten im
 Eingangsordner liegen (Paperless hat sie nicht übernommen: Format,
 Fehler), und der Stand des Belegpostfachs aus dem Abgleich.
 
-Umgebung: HAVORA_HOME (Standard /srv/hv/dms); für Tests HAVORA_DMS_URL
+Umgebung: HAVORA_HOME (Standard /srv/hv/dms), HAVORA_DMS_STATE (Zustand des
+Abgleichs, Standard /var/lib/havora-dms), HAVORA_DMS_MAILBOX (Geräte-Passwort,
+Standard /var/lib/havora/secrets/dms_mailbox.json); für Tests HAVORA_DMS_URL
 (Standard http://127.0.0.1:8010), HAVORA_DMS_UNIT_STATE (ersetzt die Abfrage
 bei systemd), HAVORA_DMS_NOW (Unix-Zeit), HAVORA_DMS_SYNC_CONFIG (Standard
 /etc/havora/dms-sync.json), HAVORA_DMS_SPAM_RESULT (Anzahl bzw. „fehler:…“
@@ -32,6 +34,8 @@ import urllib.request
 
 OK, WARN, CRIT, UNKNOWN = 0, 1, 2, 3
 HOME = os.environ.get("HAVORA_HOME") or "/srv/hv/dms"
+STATE_DIR = os.environ.get("HAVORA_DMS_STATE") or "/var/lib/havora-dms"
+MAILBOX = os.environ.get("HAVORA_DMS_MAILBOX") or "/var/lib/havora/secrets/dms_mailbox.json"
 URL = os.environ.get("HAVORA_DMS_URL", "http://127.0.0.1:8010")
 UNIT = "havora-dms-paperless.service"
 USER = "hv-dms"
@@ -82,7 +86,7 @@ def login_page():
 
 def read_state():
     try:
-        with open(os.path.join(HOME, ".sync", "state.json"), encoding="utf-8") as f:
+        with open(os.path.join(STATE_DIR, "state.json"), encoding="utf-8") as f:
             return json.load(f)
     except FileNotFoundError:
         return None
@@ -157,7 +161,7 @@ def spam_unseen(box, days):
         if forced.startswith("fehler:"):
             raise OSError(forced[7:])
         return int(forced)
-    with open(os.path.join(HOME, ".sync", "mailbox.json"), encoding="utf-8") as f:
+    with open(MAILBOX, encoding="utf-8") as f:
         password = json.load(f)["password"]
     before = datetime.date.fromtimestamp(now() - days * 86400).strftime("%d-%b-%Y")
     conn = _Imap(box["imap_host"], box["imap_port"])
