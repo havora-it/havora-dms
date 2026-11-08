@@ -1,3 +1,17 @@
+havora-dms (0.4.2) unstable; urgency=medium
+
+  * Belegpostfach: Das Dienstkonto havora-belege (legt der Abgleich im AD an)
+    steht jetzt in ad_accounts. Bisher blendete ldap_user_filter() es als
+    reservierten Namen in havora-mail aus (filterRecipient/filterLogin):
+    Stalwart antwortete auf belege@<domain> „550 5.1.1 Mailbox does not
+    exist“, havora-mail device-password scheiterte und mit ihm jeder
+    Abgleich (gefunden im VM-E2E sync-varlib). Wirkt nach dem nächsten
+    havora apply (Stalwart-Konfiguration von havora-mail neu gerendert).
+  * Nur der Standardname: Mit einer anderen dms.mail_import.address bleibt
+    das Konto ausgeblendet (ad_accounts ist in havora-core fest).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sun, 08 Nov 2026 12:00:00 +0100
+
 havora-dms (0.4.1) unstable; urgency=medium
 
   * Abgleich (Timer, root): Zustand in ~/.sync über havora.safefs

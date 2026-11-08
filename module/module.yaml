@@ -28,6 +28,12 @@ datasets:
 # (havora-valkey). Beide vor dms einrichten, sonst startet Paperless ohne
 # Valkey (havora-core >= 0.33.0 warnt bei fehlendem Eintrag)
 requires: [host, identity, proxy, db, valkey]
+# Dienstkonto des Belegpostfachs (bin/sync legt es im AD an, Name havora-<address>
+# aus dms.mail_import.address): reservierter Name, ohne Eintrag blendet
+# ldap_user_filter() es in havora-mail aus (Stalwart kennt das Postfach nicht).
+# Nur der Standardname; eine andere Adresse braucht ein ad_accounts aus der
+# Antwortdatei (offen, havora-core)
+ad_accounts: [havora-belege]
 hostnames: [dms]
 oidc_clients:
   # Secret oidc_dms; Callback von django-allauth (Anbieter-ID authelia)
