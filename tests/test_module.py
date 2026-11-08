@@ -124,6 +124,17 @@ def test_module_contract():
     assert files["sync.json.j2"]["dest"] == "/etc/havora/dms-sync.json"
 
 
+def test_mailbox_account_declared():
+    """Das Dienstkonto des Belegpostfachs (havora-<address>, legt bin/sync im AD an) hat
+    einen reservierten Namen: Ohne Eintrag in ad_accounts blendet ldap_user_filter() es in
+    havora-mail aus (filterRecipient/filterLogin), Stalwart antwortet „550 Mailbox does not
+    exist“ und havora-mail device-password scheitert (E2E sync-varlib, 2026-11-08)."""
+    schema = json.loads((MODULE / "schema.json").read_text())
+    address = schema["properties"]["dms"]["properties"]["mail_import"]["properties"]["address"]["default"]
+    assert '"account": "havora-" ~ dms.mail_import.address' in (MODULE / "templates" / "sync.json.j2").read_text()
+    assert f"havora-{address}" in META.get("ad_accounts", [])
+
+
 def test_requires_shared_services():
     """Genutzte gemeinsame Dienste stehen in requires (wie validate in
     havora-core >= 0.33.0): sonst richtet apply PostgreSQL bzw. Valkey evtl.
