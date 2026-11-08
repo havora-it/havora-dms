@@ -18,7 +18,7 @@ havora-dms (0.5.0) unstable; urgency=medium
     entfernt, ohne Symlinks zu folgen.
   * bin/status liest Zustand und Geräte-Passwort von den neuen Orten.
 
- -- Thorsten Spille <thorsten.spille@gmail.com>  Sun, 08 Nov 2026 10:00:00 +0100
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sun, 08 Nov 2026 12:30:00 +0100
 havora-dms (0.4.2) unstable; urgency=medium
 
   * Belegpostfach: Das Dienstkonto havora-belege (legt der Abgleich im AD an)
