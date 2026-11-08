@@ -352,7 +352,8 @@ def serve(handler):
 
 def run_status(home, port, state="active", now=None, conf=None, spam=None):
     env = dict(os.environ, HAVORA_HOME=str(home), HAVORA_DMS_URL=f"http://127.0.0.1:{port}",
-               HAVORA_DMS_UNIT_STATE=state, HAVORA_DMS_SYNC_CONFIG=str(home / "keine-sync.json"))
+               HAVORA_DMS_UNIT_STATE=state, HAVORA_DMS_SYNC_CONFIG=str(home / "keine-sync.json"),
+               HAVORA_DMS_STATE=str(home / "state"), HAVORA_DMS_MAILBOX=str(home / "secrets" / "dms_mailbox.json"))
     if conf is not None:
         (home / "sync.json").write_text(json.dumps(conf))
         env["HAVORA_DMS_SYNC_CONFIG"] = str(home / "sync.json")
@@ -365,8 +366,8 @@ def run_status(home, port, state="active", now=None, conf=None, spam=None):
 
 
 def write_state(home, **state):
-    (home / ".sync").mkdir(parents=True, exist_ok=True)
-    (home / ".sync/state.json").write_text(json.dumps(state))
+    (home / "state").mkdir(parents=True, exist_ok=True)
+    (home / "state/state.json").write_text(json.dumps(state))
 
 
 def test_status_ok_and_stuck(tmp_path):
@@ -447,7 +448,8 @@ def fakes(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     env = dict(os.environ, HAVORA_SAMBA_EXEC=str(bindir / "samba"), HAVORA_MAIL_CLI=str(bindir / "mail"),
-               HAVORA_DMS_EXEC=str(bindir / "exec"), HAVORA_DMS_HOME=str(home), LOG=str(tmp_path / "log"),
+               HAVORA_DMS_EXEC=str(bindir / "exec"), HAVORA_DMS_HOME=str(home), HAVORA_DMS_STATE=str(tmp_path / "state"),
+               HAVORA_DMS_MAILBOX=str(tmp_path / "secrets" / "dms_mailbox.json"), LOG=str(tmp_path / "log"),
                STATE=str(tmp_path / "ad"), SPEC=str(tmp_path / "spec.json"), LDIF=str(tmp_path / "ldif"),
                RESULT=str(tmp_path / "result.json"))
     conf = tmp_path / "sync.json"
@@ -475,11 +477,12 @@ def test_sync_creates_and_reuses(fakes):
     assert "junk_folder" not in spec["mailbox"]
     assert "samba-tool group add havora-dms-belege" in log
     assert spec["user_groups"] == ["havora-dms-users"] and spec["admin_group"] == "havora-dms-admins"
-    stored = json.loads((home / ".sync/mailbox.json").read_text())
+    stored = json.loads((home.parent / "secrets/dms_mailbox.json").read_text())
     assert stored["password"] == spec["mailbox"]["password"]
-    assert oct((home / ".sync/mailbox.json").stat().st_mode & 0o777) == "0o600"
-    assert oct((home / ".sync").stat().st_mode & 0o777) == "0o700"
-    state = json.loads((home / ".sync/state.json").read_text())
+    assert oct((home.parent / "secrets/dms_mailbox.json").stat().st_mode & 0o777) == "0o600"
+    assert oct((home.parent / "state").stat().st_mode & 0o777) == "0o700"
+    assert oct((home.parent / "secrets").stat().st_mode & 0o777) == "0o700"
+    state = json.loads((home.parent / "state/state.json").read_text())
     assert state["ok"] and state["mailbox"]["account_created"] is True
     # Zweiter Lauf: nichts neu im AD; Passwort nicht prüfbar (kein IMAP) → bleibt
     (tmp / "log").write_text("")
@@ -488,7 +491,7 @@ def test_sync_creates_and_reuses(fakes):
     log = (tmp / "log").read_text()
     assert " add " not in log and "device-password" not in log
     assert json.loads((tmp / "spec.json").read_text())["mailbox"]["password"] == stored["password"]
-    assert "nicht prüfbar" in json.loads((home / ".sync/state.json").read_text())["mailbox"]["note"]
+    assert "nicht prüfbar" in json.loads((home.parent / "state/state.json").read_text())["mailbox"]["note"]
 
 
 def test_sync_adds_admins_once(fakes):
@@ -504,14 +507,14 @@ def test_sync_adds_admins_once(fakes):
     assert "samba-tool group addmembers havora-dms-admins admin.thorsten" in log
     assert "addmembers havora-dms-admins neu.admin" not in log      # gibt es im AD noch nicht
     assert "aufgenommen: admin.thorsten" in done.stdout
-    assert json.loads((home / ".sync/state.json").read_text())["admins_added"] == ["admin.thorsten"]
+    assert json.loads((home.parent / "state/state.json").read_text())["admins_added"] == ["admin.thorsten"]
     # Nächster Lauf: neu.admin inzwischen angelegt; admin.thorsten nicht noch einmal
     (tmp / "ad").write_text((tmp / "ad").read_text() + "user neu.admin\n")
     (tmp / "log").write_text("")
     assert run_sync(fakes).returncode == 0
     log = (tmp / "log").read_text()
     assert "addmembers havora-dms-admins neu.admin" in log and "admin.thorsten" not in log
-    assert json.loads((home / ".sync/admins.json").read_text()) == ["admin.thorsten", "neu.admin"]
+    assert json.loads((home.parent / "state/admins.json").read_text()) == ["admin.thorsten", "neu.admin"]
     (tmp / "log").write_text("")
     assert run_sync(fakes).returncode == 0
     assert "listmembers" not in (tmp / "log").read_text()
@@ -533,7 +536,7 @@ def test_sync_failure_state(fakes):
     (tmp / "bin" / "exec").write_text("#!/bin/sh\necho kaputt >&2\nexit 1\n")
     done = run_sync(fakes)
     assert done.returncode == 1 and "Einrichtung in Paperless gescheitert" in done.stderr
-    state = json.loads((home / ".sync/state.json").read_text())
+    state = json.loads((home.parent / "state/state.json").read_text())
     assert state["ok"] is False and "kaputt" in state["error"]
 
 
@@ -571,7 +574,7 @@ def test_sync_locks_disabled_accounts(fakes):
     assert spec["disabled_accounts"] == [{"username": "anna.alt", "email": "anna.alt@muster.de"},
                                          {"username": "carla.öd", "email": ""}]
     assert spec["reactivate"] == []
-    assert json.loads((home / ".sync/locked.json").read_text()) == [{"user": "anna.alt", "ad": "anna.alt"}]
+    assert json.loads((home.parent / "state/locked.json").read_text()) == [{"user": "anna.alt", "ad": "anna.alt"}]
     # Konto wieder frei: Paperless-Nutzer zurück, locked.json leer
     (tmp / "ldif").write_text(LDIF_USERS.replace("userAccountControl: 514", "userAccountControl: 512"))
     (tmp / "result.json").write_text(json.dumps({
@@ -581,18 +584,18 @@ def test_sync_locks_disabled_accounts(fakes):
     spec = json.loads((tmp / "spec.json").read_text())
     assert spec["reactivate"] == [{"user": "anna.alt", "ad": "anna.alt"}]
     assert [a["username"] for a in spec["disabled_accounts"]] == ["carla.öd"]
-    assert json.loads((home / ".sync/locked.json").read_text()) == []
+    assert json.loads((home.parent / "state/locked.json").read_text()) == []
 
 
 def test_sync_keeps_lock_when_ad_account_gone(fakes):
     """Gelöschtes AD-Konto: Paperless-Nutzer bleibt inaktiv."""
     env, conf, home, tmp = fakes
-    (home / ".sync").mkdir(mode=0o700)
-    (home / ".sync/locked.json").write_text(json.dumps([{"user": "weg", "ad": "weg"}]))
+    (home.parent / "state").mkdir(mode=0o700)
+    (home.parent / "state/locked.json").write_text(json.dumps([{"user": "weg", "ad": "weg"}]))
     (tmp / "ldif").write_text(LDIF_USERS)
     assert run_sync(fakes).returncode == 0
     assert json.loads((tmp / "spec.json").read_text())["reactivate"] == []
-    assert json.loads((home / ".sync/locked.json").read_text()) == [{"user": "weg", "ad": "weg"}]
+    assert json.loads((home.parent / "state/locked.json").read_text()) == [{"user": "weg", "ad": "weg"}]
 
 
 def test_sync_ad_unreachable_changes_nothing(fakes):

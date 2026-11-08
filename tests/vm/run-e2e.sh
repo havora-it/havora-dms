@@ -132,8 +132,8 @@ vk="$as_valkey podman exec havora-valkey env -u REDISCLI_AUTH valkey-cli -h 127.
 check "Valkey: Nutzer dms nur mit Präfix dms:, ohne FLUSHALL; Port 6379 nur lokal" sut "$vk get fremd:x | grep -q NOPERM && $vk flushall | grep -q NOPERM && ss -Htln | awk '{print \$4}' | grep -E ':6379\$' | tr '\\n' ' ' | grep -qx '127.0.0.1:6379 '"
 check "Paperless: Broker im Valkey mit Präfix (Schlüssel dms:*)" sut "$vk --scan --pattern 'dms:*' | grep -q '^dms:'"
 check "OIDC-Client dms in Authelia nur für havora-dms-users/-admins, 2FA" sut "grep -q 'client_id: dms' /srv/hv/identity/authelia/configuration.yml && grep -A6 'havora_dms:' /srv/hv/identity/authelia/configuration.yml | grep -q 'policy: two_factor' && grep -A8 'havora_dms:' /srv/hv/identity/authelia/configuration.yml | grep -q 'group:havora-dms-users'"
-check "Abgleich: AD-Gruppen, Dienstkonto havora-belege, Geräte-Passwort, Mailkonto in Paperless" sut "systemctl start havora-dms-sync.service && journalctl -q -u havora-dms-sync.service -n 5 --no-pager | tail -3 && samba-tool group show havora-dms-users >/dev/null && samba-tool group show havora-dms-admins >/dev/null && samba-tool user show havora-belege | grep -q 'mail: belege@$domain' && test \"\$(stat -c '%a %U' /srv/hv/dms/.sync/mailbox.json)\" = '600 root' && python3 -c 'import json; s=json.load(open(\"/srv/hv/dms/.sync/state.json\")); assert s[\"ok\"], s; print(\"OK\", s[\"mailbox\"][\"note\"], s[\"paperless\"])'"
-check "Abgleich zweimal: Geräte-Passwort geprüft und behalten" sut "systemctl start havora-dms-sync.service && python3 -c 'import json; s=json.load(open(\"/srv/hv/dms/.sync/state.json\")); assert s[\"ok\"] and s[\"mailbox\"][\"note\"] == \"Geräte-Passwort vorhanden\", s; print(\"OK\", s[\"mailbox\"][\"note\"])'"
+check "Abgleich: AD-Gruppen, Dienstkonto havora-belege, Geräte-Passwort, Mailkonto in Paperless" sut "systemctl start havora-dms-sync.service && journalctl -q -u havora-dms-sync.service -n 5 --no-pager | tail -3 && samba-tool group show havora-dms-users >/dev/null && samba-tool group show havora-dms-admins >/dev/null && samba-tool user show havora-belege | grep -q 'mail: belege@$domain' && test \"\$(stat -c '%a %U' /var/lib/havora/secrets/dms_mailbox.json)\" = '600 root' && python3 -c 'import json; s=json.load(open(\"/var/lib/havora-dms/state.json\")); assert s[\"ok\"], s; print(\"OK\", s[\"mailbox\"][\"note\"], s[\"paperless\"])'"
+check "Abgleich zweimal: Geräte-Passwort geprüft und behalten" sut "systemctl start havora-dms-sync.service && python3 -c 'import json; s=json.load(open(\"/var/lib/havora-dms/state.json\")); assert s[\"ok\"] and s[\"mailbox\"][\"note\"] == \"Geräte-Passwort vorhanden\", s; print(\"OK\", s[\"mailbox\"][\"note\"])'"
 check "Status: Havora Dokumentenarchiv und Eingang OK" sut "/usr/lib/check_mk_agent/local/havora | grep -E 'Dokumentenarchiv' | tee /dev/stderr | grep -c '^0 ' | grep -qx 2"
 check "Status ohne WARN/CRIT (außer Wiederherstellung)" status_ok
 sut "havora status" >"$out-status.txt" 2>&1
@@ -159,7 +159,7 @@ check "Volltextsuche als e2e-anna findet den Mail-Anhang" dms_ext search e2e-ann
 check "Mail bleibt im Postfach, markiert (IMAP-Schlüsselwort havora-dms)" sut "python3 - <<'PY'
 import imaplib, json, ssl
 box = json.load(open('/etc/havora/dms-sync.json'))['mailbox']
-pw = json.load(open('/srv/hv/dms/.sync/mailbox.json'))['password']
+pw = json.load(open('/var/lib/havora/secrets/dms_mailbox.json'))['password']
 class I(imaplib.IMAP4_SSL):
     def _create_socket(self, timeout):
         return self.ssl_context.wrap_socket(imaplib.IMAP4._create_socket(self, timeout), server_hostname=box['imap_host'])
