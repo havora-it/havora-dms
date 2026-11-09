@@ -1,3 +1,13 @@
+havora-dms (0.5.1) unstable; urgency=medium
+
+  * module.yaml: runtime_secrets: [dms_mailbox] (Entscheidung 8a vom
+    08.11.2026). Das Geräte-Passwort des Belegpostfachs
+    (/var/lib/havora/secrets/dms_mailbox.json) gehört damit dem Modul:
+    havora module purge dms löscht es mit, havora status meldet es nicht
+    als verwaiste Secret-Datei. Depends havora-core (>= 0.89.0).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 09 Nov 2026 11:03:14 +0100
+
 havora-dms (0.5.0) unstable; urgency=medium
 
   * Zustand des Abgleichs (admins.json, locked.json, state.json) zieht aus

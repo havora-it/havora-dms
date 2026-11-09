@@ -53,6 +53,10 @@ valkey:
 secrets:
   # SECRET_KEY von Django (Sitzungen, signierte Werte)
   - {name: dms_secret_key, type: token}
+# Legt der Abgleich (bin/sync) selbst an: Geräte-Passwort des Belegpostfachs
+# in /var/lib/havora/secrets/dms_mailbox.json; module purge löscht es mit
+# (havora-core >= 0.89.0, Entscheidung 8a)
+runtime_secrets: [dms_mailbox]
 healthchecks: [havora-dms-paperless, havora-dms-tika, havora-dms-gotenberg]
 # Dienste in havora status: Dokumentenarchiv (Container, Anmeldung per SSO,
 # Abgleich), Dokumentenarchiv Eingang (Eingangsordner, Postfach)
