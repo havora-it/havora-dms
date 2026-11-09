@@ -23,7 +23,7 @@ Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `hav
 | OIDC-Client `dms` bei Authelia, Zugang nur für die Gruppen aus `dms.access` | havora-identity (`oidc_clients`, `allowed_groups`) |
 | Umgebung mit Secrets (Datenbank, Valkey, SSO, SMTP) | `/srv/hv/dms/paperless.env` (0600 `hv-dms`) |
 | Adresse `dms.<domain>`, `/admin` (Django) nur intern | `/etc/havora/proxy.d/dms.caddy` |
-| Abgleich (Timer alle 15 min, root): AD-Gruppen, Belegpostfach, Rechte in Paperless, gesperrte AD-Konten | `/etc/havora/dms-sync.json`, `havora-dms-sync.timer` |
+| Abgleich (Timer alle 15 min, root; gescheiterte Läufe nach 1, 2, 4, 8, 15 min erneut, ab 0.6.1): AD-Gruppen, Belegpostfach, Rechte in Paperless, gesperrte AD-Konten | `/etc/havora/dms-sync.json`, `havora-dms-sync.timer` |
 | Erfassung für CrowdSec (Parser `andreasbrett/paperless-ngx-logs`) | `/etc/crowdsec/acquis.d/havora-dms.yaml` |
 | Quadlets | `havora-dms-paperless.container`; mit `dms.office.enabled` dazu `havora-dms-tika`, `havora-dms-gotenberg` |
 | Dienste in `havora status`: „Dokumentenarchiv“, „Dokumentenarchiv Eingang“ | `module/bin/status` |

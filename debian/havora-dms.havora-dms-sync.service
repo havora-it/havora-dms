@@ -4,17 +4,26 @@ After=havora-unlock.service
 # Nur mit entsperrten Daten (Home von hv-dms, AD)
 ConditionPathIsMountPoint=/srv/hv/dms
 ConditionPathExists=/etc/havora/dms-sync.json
+# Grenze nur gegen eine Endlosschleife. Sie zählt jeden Start (Timer alle
+# 15 min, apply, von Hand, Wiederholungen); mit 10 je Stunde war sie nach
+# dem ersten apply aufgebraucht, solange Paperless startet, und der Abgleich
+# blieb bis zu einer Stunde gesperrt („start attempted too often“). Mit dem
+# Rückzug unten (1, 2, 4, 8, 15 min) sind es auch bei Dauerfehlern höchstens
+# etwa 8 Starts je Stunde.
 StartLimitIntervalSec=1h
-StartLimitBurst=10
+StartLimitBurst=20
 
 [Service]
 Type=oneshot
 ExecStart=/usr/share/havora/modules/dms/bin/sync
 TimeoutStartSec=900
 # Gescheiterter Lauf (z. B. Paperless startet gerade): nach einer Minute
-# noch einmal statt erst mit dem nächsten Timer-Lauf
+# noch einmal statt erst mit dem nächsten Timer-Lauf, bei weiteren Fehlern
+# mit wachsendem Abstand bis zum Takt des Timers (systemd >= 254)
 Restart=on-failure
 RestartSec=1min
+RestartSteps=4
+RestartMaxDelaySec=15min
 # Zustand von bin/sync (bis 0.4.1 unter /srv/hv/dms/.sync); das
 # Geräte-Passwort liegt unter /var/lib/havora/secrets (verschlüsselt)
 StateDirectory=havora-dms
