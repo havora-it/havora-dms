@@ -349,13 +349,21 @@ def step_mail(word):
 
 
 def imap_box(box):
+    """IMAPS-Verbindung zum Belegpostfach.
+
+    Vom Server selbst wie Paperless über 127.0.0.1 und den Port aus
+    dms-sync.json (4993). Aus dem Namespace "extern" ist 127.0.0.1 dessen
+    eigenes Loopback (dort lauscht nichts): dann über ADDR und den
+    öffentlichen Port 993, den nftables auf 4993 umleitet.
+    """
     password = json.loads(Path("/var/lib/havora/secrets/dms_mailbox.json").read_text())["password"]
+    addr, port = ("127.0.0.1", box["imap_port"]) if ADDR == "127.0.0.1" else (ADDR, 993)
 
     class Imap(imaplib.IMAP4_SSL):
         def _create_socket(self, timeout):
             return self.ssl_context.wrap_socket(imaplib.IMAP4._create_socket(self, timeout),
                                                 server_hostname=box["imap_host"])
-    conn = Imap("127.0.0.1", box["imap_port"], ssl_context=ssl.create_default_context(cafile=ROOT_PEM))
+    conn = Imap(addr, port, ssl_context=ssl.create_default_context(cafile=ROOT_PEM))
     conn.login(box["address"], password)
     return conn
 
