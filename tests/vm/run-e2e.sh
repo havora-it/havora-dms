@@ -103,7 +103,6 @@ if [ -z "${SKIP_SETUP:-}" ]; then
 	check "Pakete aus havora-testing und gebaute ($debs)" \
 		sut_long "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -qq -y $packages /root/e2e/*.deb"
 	sut "dpkg-query -W 'havora-*' 'crowdsec*' 'bashclub-*' podman" | sed 's/^/       Stand: /'
-	check "Test-Images havora-proxy/caddy (caddy-l4), havora-turn/coturn" sut "sh /root/e2e/turn-images.sh override"
 	check "Test-Images havora-valkey/valkey, havora-dms/* (${IMAGES:-veröffentlicht})" sut "sh /root/e2e/images.sh ${IMAGES:-}"
 	[ "$failed" -eq 0 ] || { echo "== Abbruch: Aufbau gescheitert ($failed Fehler)"; exit 1; }
 fi
