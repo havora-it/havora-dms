@@ -7,7 +7,7 @@
 #
 # Aufruf: eingabe.sh <arbeitsbereich> <ziel>
 #   <arbeitsbereich>: Verzeichnis mit freehold-core, -db, -valkey, -proxy, -identity,
-#     -crowdsec, -mail, -turn und -vm (Git-Repos)
+#     -crowdsec, -mail und -vm (Git-Repos)
 #   REF (Standard origin/main): Stand der Testdateien
 #   REF_CORE, REF_DB, REF_VALKEY: Stand für die gebauten Pakete (Standard
 #     origin/main); BUILD="core db valkey": welche Pakete außer havora-dms
@@ -63,14 +63,13 @@ take crowdsec upstream/apt-source.sh crowdsec-apt-source.sh
 take crowdsec share/keyrings/havora-thirdparty.asc
 take mail tests/vm/mail-e2e.py
 take mail tests/vm/e2e-extra.sh
-take turn tests/vm/images.sh turn-images.sh
 take vm proxmox/sut-prepare.sh
 take vm proxmox/bashclub-os-sut.sh
 take vm proxmox/s1/crowdsec-checks.sh
 take vm proxmox/minimal/checks.sh
 take vm proxmox/full/quelle.sh
 take vm proxmox/full/full-checks.sh
-for r in proxy identity crowdsec mail turn vm; do
+for r in proxy identity crowdsec mail vm; do
 	echo "freehold-$r $(git -C "$ws/freehold-$r" rev-parse --short "$ref") (Testdateien)" >>"$out/staende.txt"
 done
 cp "$here/havora.yaml" "$here/dms-e2e.py" "$here/images.sh" "$out/"

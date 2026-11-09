@@ -3,7 +3,9 @@
 # Von havora verwaltet (Modul dms) – nicht von Hand ändern.
 # Dokumentenarchiv öffentlich (Anmeldung über Authelia); die Verwaltung von
 # Django (/admin) nur über WireGuard, access.internal_networks und vom
-# Server selbst (wie havora-internal).
+# Server selbst (wie havora-internal). Paperless lauscht nur auf dem
+# Unix-Socket für Caddy (ab 0.6.0, ADR 0037): Diese Regeln, CrowdSec und
+# AppSec gelten für jeden Zugriff, auch vom Server selbst.
 {{ hostname('dms') }} {
 	import havora-public
 	# Authelia weist Konten außerhalb der Gruppen aus dms.access mit
@@ -33,9 +35,9 @@
 	handle @dms_admin {
 		@dms_external not remote_ip {{ internal | join(" ") }}
 		error @dms_external "nur intern erreichbar" 403
-		reverse_proxy 127.0.0.1:8010
+		reverse_proxy unix//run/havora-proxy/dms/paperless.sock
 	}
 	handle {
-		reverse_proxy 127.0.0.1:8010
+		reverse_proxy unix//run/havora-proxy/dms/paperless.sock
 	}
 }
