@@ -109,6 +109,8 @@ def test_module_contract():
     assert datasets == {"dms": {}, "dms/data": {}, "dms/media": {"recordsize": "1M"}, "dms/consume": {}}
     assert META["databases"] == ["paperless"] and META["valkey"] == {"patterns": ["/0.celery.pidbox"]}
     assert META["hostnames"] == ["dms"]
+    # Geräte-Passwort (bin/sync: dms_mailbox.json) gehört dem Modul, purge räumt es weg
+    assert META["runtime_secrets"] == ["dms_mailbox"]
     (client,) = META["oidc_clients"]
     assert client["id"] == "dms" and client["scopes"] == ["openid", "profile", "email", "groups"]
     assert client["redirect_uris"] == ["https://{{ hostname('dms') }}/accounts/oidc/authelia/login/callback/"]
@@ -149,11 +151,11 @@ def test_requires_shared_services():
 
 def test_debian_depends_shared_services():
     """Pakete der Module aus requires (Modul db = Paket havora-postgres) und
-    havora-core mit dem Vertrag aus der DB-Aufteilung."""
+    havora-core mit runtime_secrets (0.89.0)."""
     control = (ROOT / "debian" / "control").read_text()
     depends = re.search(r"^Depends:(.*(?:\n .*)*)", control, re.M).group(1)
     assert "havora-postgres (>= 0.4.0)" in depends and "havora-valkey (>= 0.1.0)" in depends
-    assert "havora-core (>= 0.79.0)" in depends
+    assert "havora-core (>= 0.89.0)" in depends   # runtime_secrets
     assert "havora-db" not in depends
 
 
