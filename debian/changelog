@@ -1,3 +1,13 @@
+havora-dms (0.6.1) unstable; urgency=medium
+
+  * Sitzung in Paperless 8 h statt drei Wochen (PAPERLESS_SESSION_COOKIE_AGE=
+    28800, Entscheidung 10.11.2026, betrieb/sitzungsdauer.md). Danach meldet
+    Paperless still über das SSO neu an, solange Authelia die Sitzung gelten
+    lässt. PAPERLESS_ACCOUNT_SESSION_REMEMBER=true ausdrücklich gesetzt
+    (sonst endet das Cookie mit dem Browser). Test und README ergänzt.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 12:00:00 +0100
+
 havora-dms (0.5.2) unstable; urgency=medium
 
   * Geprüft für ADR 0037: Paperless glaubt keinem Remote-User (Anmeldung
