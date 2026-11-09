@@ -1,0 +1,13 @@
+[Unit]
+Description=Havora Workspace: Verzeichnis für den Socket des Dokumentenarchivs anlegen
+# Beim Booten legt systemd-tmpfiles-setup das Verzeichnis an; diese Unit
+# braucht havora apply beim ersten Einrichten (hv-dms gibt es erst dann).
+After=systemd-tmpfiles-setup.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/systemd-tmpfiles --create havora-dms.conf
+
+[Install]
+WantedBy=multi-user.target

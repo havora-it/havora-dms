@@ -41,4 +41,7 @@ for f in status sync branding; do
 done
 test -f /usr/lib/systemd/system/havora-dms-sync.service
 test -f /usr/lib/systemd/system/havora-dms-sync.timer
+# Verzeichnis des Sockets (ab 0.6.0): Unit und tmpfiles-Zeile
+test -f /usr/lib/systemd/system/havora-dms-rundir.service
+grep -qx 'd /run/havora-proxy/dms 0750 hv-dms hv-proxy -' /usr/lib/tmpfiles.d/havora-dms.conf
 echo "Installationstest OK"

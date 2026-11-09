@@ -4,4 +4,5 @@
 
 # Units aktiviert havora apply (module.yaml: enable), nicht das Paket
 override_dh_installsystemd:
+	dh_installsystemd --name=havora-dms-rundir --no-enable --no-start --no-stop-on-upgrade
 	dh_installsystemd --name=havora-dms-sync --no-enable --no-start --no-stop-on-upgrade
