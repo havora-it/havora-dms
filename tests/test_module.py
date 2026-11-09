@@ -176,6 +176,16 @@ def test_schema_defaults():
 
 
 # --- Umgebung ---------------------------------------------------------------
+def test_env_kein_remote_user():
+    """Paperless glaubt keinem Kopf von Caddy (ADR 0037): Anmeldung nur über OIDC, nie über
+    Remote-User. Sonst könnte jeder lokale Prozess über 127.0.0.1:8010 (bzw. ein Container über
+    169.254.1.3) einen Nutzer vorgeben; der Port ist für alle Nutzer des Servers offen."""
+    env = env_lines(render("paperless.env.j2"))
+    for key in env:
+        assert "REMOTE_USER" not in key and "TRUSTED_PROXIES" not in key and "X_FORWARDED" not in key, key
+    assert env["PAPERLESS_APPS"] == "allauth.socialaccount.providers.openid_connect"
+
+
 def test_env_database_valkey_sso():
     env = env_lines(render("paperless.env.j2"))
     assert env["PAPERLESS_URL"] == "https://dms.muster.de" and env["PAPERLESS_ALLOWED_HOSTS"] == "dms.muster.de"

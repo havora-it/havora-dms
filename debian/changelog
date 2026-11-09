@@ -1,3 +1,12 @@
+havora-dms (0.5.2) unstable; urgency=medium
+
+  * Geprüft für ADR 0037: Paperless glaubt keinem Remote-User (Anmeldung
+    nur über OIDC), ein lokaler Prozess auf 127.0.0.1:8010 kann keinen
+    Nutzer vorgeben. Test und README halten das fest; keine Änderung am
+    Verhalten.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 09 Nov 2026 18:00:00 +0100
+
 havora-dms (0.5.1) unstable; urgency=medium
 
   * module.yaml: runtime_secrets: [dms_mailbox] (Entscheidung 8a vom
