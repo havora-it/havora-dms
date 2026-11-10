@@ -10,10 +10,12 @@ import ipaddress
 import json
 import os
 import re
+import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import jinja2
@@ -117,7 +119,7 @@ def test_module_contract():
     assert "user_groups" in client["allowed_groups"] and "admin_group" in client["allowed_groups"]
     assert {e["template"] for e in META["files"]} == {p.name for p in (MODULE / "templates").iterdir()}
     assert {q["file"] for q in META["quadlets"]} == {p.name for p in (MODULE / "quadlet").iterdir()}
-    assert META["enable"] == ["havora-dms-sync.timer"]
+    assert META["enable"] == ["havora-dms-rundir.service", "havora-dms-sync.timer"]
     for name in ("bin/status", "bin/sync", "bin/branding"):
         assert os.access(MODULE / name, os.X_OK), name
     files = {e["template"]: e for e in META["files"]}
@@ -177,9 +179,9 @@ def test_schema_defaults():
 
 # --- Umgebung ---------------------------------------------------------------
 def test_env_kein_remote_user():
-    """Paperless glaubt keinem Kopf von Caddy (ADR 0037): Anmeldung nur über OIDC, nie über
-    Remote-User. Sonst könnte jeder lokale Prozess über 127.0.0.1:8010 (bzw. ein Container über
-    169.254.1.3) einen Nutzer vorgeben; der Port ist für alle Nutzer des Servers offen."""
+    """Paperless glaubt keinem Kopf von Caddy für die Anmeldung (ADR 0037): nur OIDC, nie
+    Remote-User. Ab 0.6.0 erreicht Paperless ohnehin nur Caddy (Unix-Socket); allauth nimmt die
+    Adresse des Clients aus dem letzten Eintrag von X-Forwarded-For, den Caddy setzt."""
     env = env_lines(render("paperless.env.j2"))
     for key in env:
         assert "REMOTE_USER" not in key and "TRUSTED_PROXIES" not in key and "X_FORWARDED" not in key, key
@@ -243,7 +245,8 @@ def test_quadlet_paperless():
         assert rule in text, rule
     assert c["Image"] == "registry.havora-it.de/havora-dms/paperless:3.4"
     assert c["ContainerName"] == "havora-dms-paperless"
-    assert re.findall(r"^PublishPort=(.*)$", text, re.M) == ["127.0.0.1:8010:8000/tcp"]
+    # Kein Port auf dem Host, nur der Unix-Socket für Caddy (ab 0.6.0, ADR 0037)
+    assert re.findall(r"^PublishPort=(.*)$", text, re.M) == []
     assert c["Network"] == "pasta:--map-host-loopback,169.254.1.3"
     assert re.findall(r"^AddHost=(.*)$", text, re.M) == ["sso.muster.de:169.254.1.3", "mail.muster.de:169.254.1.3"]
     assert c["DropCapability"] == "all" and "AddCapability" not in c and c["ReadOnly"] == "true"
@@ -281,7 +284,8 @@ def test_proxy_admin_internal():
     assert text.count("dms.muster.de {") == 1 and "import havora-public" in text
     assert "@dms_admin path /admin /admin/*" in text
     assert "not remote_ip 10.77.0.0/24 192.168.10.0/24 127.0.0.0/8 ::1" in text
-    assert text.count("reverse_proxy 127.0.0.1:8010") == 2
+    assert text.count("reverse_proxy unix//run/havora-proxy/dms/paperless.sock") == 2
+    assert "8010" not in text
 
 
 def test_proxy_access_denied_page():
@@ -361,13 +365,21 @@ class Login(BaseHTTPRequestHandler):
 
 
 def serve(handler):
-    srv = HTTPServer(("127.0.0.1", 0), handler)
+    """HTTP auf einem Unix-Socket wie Paperless ab 0.6.0 (granian --uds)."""
+    path = os.path.join(tempfile.mkdtemp(prefix="dms-", dir="/tmp"), "paperless.sock")
+    srv = socketserver.ThreadingUnixStreamServer(path, handler)
+    srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv
 
 
-def run_status(home, port, state="active", now=None, conf=None, spam=None):
-    env = dict(os.environ, HAVORA_HOME=str(home), HAVORA_DMS_URL=f"http://127.0.0.1:{port}",
+def stop(srv):
+    srv.shutdown()
+    srv.server_close()
+
+
+def run_status(home, sock, state="active", now=None, conf=None, spam=None):
+    env = dict(os.environ, HAVORA_HOME=str(home), HAVORA_DMS_SOCKET=sock,
                HAVORA_DMS_UNIT_STATE=state, HAVORA_DMS_SYNC_CONFIG=str(home / "keine-sync.json"),
                HAVORA_DMS_STATE=str(home / "state"), HAVORA_DMS_MAILBOX=str(home / "secrets" / "dms_mailbox.json"))
     if conf is not None:
@@ -392,13 +404,13 @@ def test_status_ok_and_stuck(tmp_path):
     import datetime
     write_state(tmp_path, time=datetime.datetime.now(datetime.timezone.utc).isoformat(), ok=True,
                 mailbox={"address": "belege@muster.de", "note": "Geräte-Passwort vorhanden"})
-    lines = run_status(tmp_path, srv.server_port)
+    lines = run_status(tmp_path, srv.server_address)
     assert lines[0].startswith('0 "Dokumentenarchiv" - aktiv'), lines
     assert lines[1].startswith('0 "Dokumentenarchiv Eingang" waiting=0|stuck=0 ') and "belege@muster.de" in lines[1]
     old = tmp_path / "consume" / "alt.xyz"
     old.write_text("x")
     os.utime(old, (1, 1))
-    lines = run_status(tmp_path, srv.server_port)
+    lines = run_status(tmp_path, srv.server_address)
     assert lines[1].startswith('1 "Dokumentenarchiv Eingang" waiting=1|stuck=1 ') and "alt.xyz" in lines[1]
     srv.shutdown()
 
@@ -406,20 +418,20 @@ def test_status_ok_and_stuck(tmp_path):
 def test_status_problems(tmp_path):
     srv = serve(Login)
     (tmp_path / "consume").mkdir()
-    lines = run_status(tmp_path, srv.server_port)
+    lines = run_status(tmp_path, srv.server_address)
     assert lines[0].startswith('1 "Dokumentenarchiv"') and "noch kein Abgleich" in lines[0]
     write_state(tmp_path, time="2026-01-01T00:00:00+00:00", ok=False, error="AD nicht erreichbar")
-    assert "Abgleich gescheitert: AD nicht erreichbar" in run_status(tmp_path, srv.server_port)[0]
+    assert "Abgleich gescheitert: AD nicht erreichbar" in run_status(tmp_path, srv.server_address)[0]
     write_state(tmp_path, time="2026-01-01T00:00:00+00:00", ok=True)
-    assert "älter als 2 h" in run_status(tmp_path, srv.server_port)[0]
+    assert "älter als 2 h" in run_status(tmp_path, srv.server_address)[0]
     Login.body = b'<input name="password">' + Login.body
-    assert "Passwort-Anmeldung" in run_status(tmp_path, srv.server_port)[0]
+    assert "Passwort-Anmeldung" in run_status(tmp_path, srv.server_address)[0]
     Login.body = b"<html></html>"
-    assert "ohne Anmeldung über Authelia" in run_status(tmp_path, srv.server_port)[0]
-    lines = run_status(tmp_path, srv.server_port, state="failed")
+    assert "ohne Anmeldung über Authelia" in run_status(tmp_path, srv.server_address)[0]
+    lines = run_status(tmp_path, srv.server_address, state="failed")
     assert lines[0].startswith('2 "Dokumentenarchiv"') and "Container failed" in lines[0]
-    srv.shutdown()
-    lines = run_status(tmp_path, srv.server_port)
+    stop(srv)
+    lines = run_status(tmp_path, srv.server_address)
     assert lines[0].startswith('2 "Dokumentenarchiv"') and "nicht erreichbar" in lines[0]
 
 
@@ -640,16 +652,16 @@ def test_status_spam_folder(tmp_path):
     write_state(tmp_path, time=datetime.datetime.now(datetime.timezone.utc).isoformat(), ok=True,
                 mailbox={"address": "belege@muster.de", "note": "Geräte-Passwort vorhanden"})
     conf = json.loads(render("sync.json.j2"))
-    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="0")
+    lines = run_status(tmp_path, srv.server_address, conf=conf, spam="0")
     assert lines[1].startswith('0 "Dokumentenarchiv Eingang" waiting=0|stuck=0|spam_unseen=0 '), lines
-    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="3")
+    lines = run_status(tmp_path, srv.server_address, conf=conf, spam="3")
     assert lines[1].startswith('1 "Dokumentenarchiv Eingang" waiting=0|stuck=0|spam_unseen=3 '), lines
     assert "3 ungelesene Mail(s) älter als 7 Tage im Spamordner von belege@muster.de" in lines[1]
     assert "havora-dms-belege" in lines[1]
-    lines = run_status(tmp_path, srv.server_port, conf=conf, spam="fehler:keine Verbindung")
+    lines = run_status(tmp_path, srv.server_address, conf=conf, spam="fehler:keine Verbindung")
     assert lines[1].startswith('0 "Dokumentenarchiv Eingang"') and "nicht prüfbar (keine Verbindung)" in lines[1]
     # ohne Belegpostfach keine Prüfung
-    lines = run_status(tmp_path, srv.server_port, conf=dict(conf, mailbox=None), spam="3")
+    lines = run_status(tmp_path, srv.server_address, conf=dict(conf, mailbox=None), spam="3")
     assert "Spamordner" not in lines[1]
     srv.shutdown()
 
@@ -658,3 +670,50 @@ def test_schema_mail_import():
     dms = defaults(SCHEMA["properties"]["dms"])
     assert dms["mail_import"]["reviewers_group"] == "havora-dms-belege"
     assert dms["mail_import"]["spam_review_days"] == 7
+
+
+# --- Unix-Socket (ab 0.6.0, ADR 0037) ----------------------------------------
+def test_paperless_unix_socket():
+    """Paperless nur über /run/havora-proxy/dms/paperless.sock: kein lokaler Weg an der Sperre
+    von /admin, an CrowdSec und AppSec von Caddy vorbei (vorher 127.0.0.1:8010 für alle)."""
+    tmpfiles = (ROOT / "share" / "tmpfiles" / "havora-dms.conf").read_text()
+    assert [l for l in tmpfiles.splitlines() if l and not l.startswith("#")] == [
+        "d /run/havora-proxy/dms 0750 hv-dms hv-proxy -"]
+    assert "share/tmpfiles/havora-dms.conf usr/lib/tmpfiles.d" in (ROOT / "debian" / "havora-dms.install").read_text()
+    rundir = parse((ROOT / "debian" / "havora-dms.havora-dms-rundir.service").read_text())
+    assert rundir["Service"]["Type"] == "oneshot" and rundir["Service"]["RemainAfterExit"] == "yes"
+    assert rundir["Service"]["ExecStart"] == "/usr/bin/systemd-tmpfiles --create havora-dms.conf"
+    assert "--name=havora-dms-rundir --no-enable" in (ROOT / "debian" / "rules").read_text()
+    # Caddy hängt /run/havora-proxy ab havora-proxy 0.20.0 ein
+    assert "Breaks: havora-proxy (<< 0.20.0)" in (ROOT / "debian" / "control").read_text()
+    text = render("havora-dms-paperless.container", quadlet=True)
+    assert "Volume=/run/havora-proxy/dms:/run/havora-dms-web" in text
+    # Ein übrig gebliebener Socket (Container hart beendet) ließe granian nicht binden
+    assert "ExecStartPre=rm -f /run/havora-proxy/dms/paperless.sock" in text
+    health = parse(text)["Container"]["HealthCmd"]
+    assert "--unix-socket /run/havora-dms-web/paperless.sock http://localhost/accounts/login/" in health
+    assert "8000" not in health
+    env = env_lines(render("paperless.env.j2"))
+    assert env["GRANIAN_UDS"] == "/run/havora-dms-web/paperless.sock"
+    # granian legt den Socket sonst 0755 an: Caddy (andere Gruppe) könnte nicht verbinden
+    assert env["GRANIAN_UDS_PERMISSIONS"] == "0666"
+    assert "GRANIAN_HOST" not in env and "GRANIAN_PORT" not in env and "PAPERLESS_PORT" not in env
+    # Über den Socket gibt es keine Adresse des Clients (REMOTE_ADDR leer): allauth nimmt den
+    # letzten Eintrag von X-Forwarded-For (setzt Caddy), sonst „Unable to determine client IP“
+    assert env["PAPERLESS_ALLAUTH_TRUSTED_PROXY_COUNT"] == "1"
+    status = (MODULE / "bin" / "status").read_text()
+    assert 'HAVORA_DMS_SOCKET", "/run/havora-proxy/dms/paperless.sock"' in status
+    for item in (text, render("proxy.caddy.j2"), status):
+        assert "8010" not in item
+
+
+def test_sync_unit_start_limit():
+    """Wiederholungen mit Rückzug; die Startgrenze lässt Timer, apply und Starts von Hand Platz."""
+    unit = configparser.ConfigParser(strict=False, interpolation=None)
+    unit.optionxform = str
+    unit.read_string((ROOT / "debian" / "havora-dms.havora-dms-sync.service").read_text())
+    svc = unit["Service"]
+    assert svc["Restart"] == "on-failure" and svc["RestartSec"] == "1min"
+    assert svc["RestartSteps"] == "4" and svc["RestartMaxDelaySec"] == "15min"
+    # 1, 2, 4, 8, 15 min, dann alle 15 min (wie der Timer): unter der Grenze von 20 je Stunde
+    assert unit["Unit"]["StartLimitIntervalSec"] == "1h" and int(unit["Unit"]["StartLimitBurst"]) >= 20

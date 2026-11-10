@@ -6,7 +6,44 @@ havora-dms (0.6.1) unstable; urgency=medium
     lässt. PAPERLESS_ACCOUNT_SESSION_REMEMBER=true ausdrücklich gesetzt
     (sonst endet das Cookie mit dem Browser). Test und README ergänzt.
 
- -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 12:00:00 +0100
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 23:30:00 +0100
+  * Abgleich (havora-dms-sync.service): gescheiterte Läufe mit wachsendem
+    Abstand wiederholen (RestartSteps=4, RestartMaxDelaySec=15min: 1, 2, 4,
+    8, 15 min) statt jede Minute, Startgrenze 20 statt 10 je Stunde. Die
+    Grenze zählt jeden Start; nach dem ersten apply war sie aufgebraucht,
+    solange Paperless startete, und der Abgleich blieb bis zu einer Stunde
+    gesperrt („start attempted too often“, dms-E2E).
+  * E2E: Belegpostfach aus dem Namespace „extern“ über die öffentliche
+    Adresse und Port 993 statt 127.0.0.1:4993 (dort lauscht im Namespace
+    nichts: „Connection refused“ und drei Folgefehler). Die Mail per
+    Betreff suchen: SEARCH HEADER Message-ID findet bei Stalwart nichts.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 01:00:00 +0100
+
+havora-dms (0.6.0) unstable; urgency=medium
+
+  * Paperless nur noch über einen Unix-Socket (ADR 0037, Entscheidung
+    Thorsten 2026-11-07): granian lauscht mit GRANIAN_UDS auf
+    /run/havora-proxy/dms/paperless.sock (0666) statt auf 127.0.0.1:8010.
+    Verzeichnis 0750 hv-dms:hv-proxy per systemd-tmpfiles
+    (havora-dms.conf), beim ersten apply havora-dms-rundir.service. Kein
+    lokaler Prozess kommt mehr an der Sperre von /admin, an CrowdSec und
+    AppSec von Caddy vorbei oder gibt X-Forwarded-For vor.
+  * Caddy (proxy.caddy.j2) über unix//run/havora-proxy/dms/paperless.sock;
+    Breaks: havora-proxy (<< 0.20.0), erst ab dort hängt Caddy
+    /run/havora-proxy ein.
+  * PAPERLESS_ALLAUTH_TRUSTED_PROXY_COUNT=1: Über den Socket ist
+    REMOTE_ADDR leer, allauth wies Anmeldungen dann mit „Unable to
+    determine client IP address“ ab (lokal mit Paperless 3.4.1
+    nachgestellt). allauth nimmt jetzt den letzten Eintrag von
+    X-Forwarded-For, den Caddy setzt.
+  * Healthcheck und Statusprüfung (bin/status, HAVORA_DMS_SOCKET statt
+    HAVORA_DMS_URL) über den Socket; ExecStartPre entfernt einen übrig
+    gebliebenen Socket (granian bände sonst nicht).
+  * E2E: kein Port 8010, Verzeichnis und Socket-Rechte, nobody und hv-mail
+    abgewiesen, hv-proxy verbindet.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 09 Nov 2026 20:45:00 +0100
 
 havora-dms (0.5.2) unstable; urgency=medium
 

@@ -13,6 +13,8 @@ Package: havora-dms
 Architecture: all
 Depends: havora-core (>= 0.89.0), havora-host (>= 0.5.0), havora-postgres (>= 0.4.0),
  havora-valkey (>= 0.1.0), podman, python3, ${misc:Depends}
+# Caddy hängt /run/havora-proxy (Socket von Paperless) erst ab 0.20.0 ein
+Breaks: havora-proxy (<< 0.20.0)
 Description: Havora Workspace – Dokumentenarchiv (Paperless-ngx)
  Dokumentenarchiv auf Basis von Paperless-ngx für Belege, Rechnungen und
  Posteingang: Texterkennung (OCR), Tags, Volltextsuche. Rootless im

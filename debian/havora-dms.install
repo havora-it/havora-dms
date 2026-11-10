@@ -1,1 +1,2 @@
 module/* usr/share/havora/modules/dms
+share/tmpfiles/havora-dms.conf usr/lib/tmpfiles.d

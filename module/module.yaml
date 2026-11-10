@@ -126,4 +126,8 @@ quadlets:
   - file: havora-dms-gotenberg.container
     when: "config.dms.office.enabled"
 enable:
+  # Verzeichnis des Sockets von Paperless für Caddy (/run/havora-proxy/dms,
+  # ab 0.6.0): beim Booten legt es systemd-tmpfiles an, beim ersten apply
+  # diese Unit (hv-dms und hv-proxy gibt es erst dann)
+  - havora-dms-rundir.service
   - havora-dms-sync.timer

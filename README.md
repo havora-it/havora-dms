@@ -23,7 +23,7 @@ Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `hav
 | OIDC-Client `dms` bei Authelia, Zugang nur für die Gruppen aus `dms.access` | havora-identity (`oidc_clients`, `allowed_groups`) |
 | Umgebung mit Secrets (Datenbank, Valkey, SSO, SMTP) | `/srv/hv/dms/paperless.env` (0600 `hv-dms`) |
 | Adresse `dms.<domain>`, `/admin` (Django) nur intern | `/etc/havora/proxy.d/dms.caddy` |
-| Abgleich (Timer alle 15 min, root): AD-Gruppen, Belegpostfach, Rechte in Paperless, gesperrte AD-Konten | `/etc/havora/dms-sync.json`, `havora-dms-sync.timer` |
+| Abgleich (Timer alle 15 min, root; gescheiterte Läufe nach 1, 2, 4, 8, 15 min erneut, ab 0.6.1): AD-Gruppen, Belegpostfach, Rechte in Paperless, gesperrte AD-Konten | `/etc/havora/dms-sync.json`, `havora-dms-sync.timer` |
 | Erfassung für CrowdSec (Parser `andreasbrett/paperless-ngx-logs`) | `/etc/crowdsec/acquis.d/havora-dms.yaml` |
 | Quadlets | `havora-dms-paperless.container`; mit `dms.office.enabled` dazu `havora-dms-tika`, `havora-dms-gotenberg` |
 | Dienste in `havora status`: „Dokumentenarchiv“, „Dokumentenarchiv Eingang“ | `module/bin/status` |
@@ -77,10 +77,11 @@ Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
 
 ## Container
 
-- `havora-dms-paperless`: Webserver, Worker, Zeitplaner und Eingangsordner in einem Container (s6-overlay), `Network=pasta` mit `169.254.1.3` für PostgreSQL, Valkey, Authelia und Stalwart, nur `127.0.0.1:8010`.
+- `havora-dms-paperless`: Webserver, Worker, Zeitplaner und Eingangsordner in einem Container (s6-overlay), `Network=pasta` mit `169.254.1.3` für PostgreSQL, Valkey, Authelia und Stalwart; kein Port auf dem Host, nur der Unix-Socket `/run/havora-proxy/dms/paperless.sock` für Caddy (ab 0.6.0, siehe unten).
   - Paperless läuft im Container als root, also als `hv-dms` ohne Rechte auf dem Host; alle Dateien auf den Datasets gehören `hv-dms`. Mit der UID 1000 des Images gehörten sie einer subuid, und root müsste im Eingangsordner mit `podman unshare` arbeiten.
   - „Non-root“-Modus des Images (`USER_IS_NON_ROOT=true`): kein `usermod`/`chown` und kein `s6-setuidgid` beim Start. Die erste Fassung mit `USERMAP_UID=0` kopierte bei jedem Start ~450 MB des Images (usermod ändert alle Dateien im Home `/usr/src/paperless`), im E2E über eine Minute. Damit `ReadOnly=true`, `DropCapability=all` ohne Ausnahme, `NoNewPrivileges`. Die Variable ist eine interne Schnittstelle der s6-Skripte des Images (geprüft mit 3.4.1); bei neuen Linien prüft der Kurztest in freehold-images den Start.
   - Arbeitsverzeichnis der OCR auf der Platte (`%h/scratch`), nicht im tmpfs (zählte gegen `MemoryMax`).
+  - **Unix-Socket statt Port (ab 0.6.0, ADR 0037):** granian lauscht nur auf `/run/havora-proxy/dms/paperless.sock` (`GRANIAN_UDS`, im Container `/run/havora-dms-web`, `GRANIAN_UDS_PERMISSIONS=0666`, ohne diese legte granian ihn 0755 an). Das Verzeichnis (0750 `hv-dms:hv-proxy`) legt systemd-tmpfiles an (`/usr/lib/tmpfiles.d/havora-dms.conf`, beim ersten `havora apply` `havora-dms-rundir.service`); durch kommen nur Caddy (primäre Gruppe hv-proxy) und root. Bis 0.5 lauschte Paperless auf `127.0.0.1:8010`, für jeden lokalen Prozess offen: an der Sperre von `/admin`, an CrowdSec und AppSec von Caddy vorbei, und mit beliebigem `X-Forwarded-For`. `ExecStartPre` entfernt einen übrig gebliebenen Socket (nach einem harten Ende bände granian sonst nicht). Über den Socket gibt es keine Client-Adresse (`REMOTE_ADDR` leer); allauth wiese Anmeldungen dann mit „Unable to determine client IP address“ ab (lokal mit 3.4.1 nachgestellt). Deshalb `PAPERLESS_ALLAUTH_TRUSTED_PROXY_COUNT=1`: Caddy ersetzt `X-Forwarded-For` vom Client durch die echte Adresse, allauth nimmt den letzten Eintrag (Ratenbegrenzung je Client statt für alle gemeinsam). Der Log „Login failed … from IP“ für CrowdSec nahm die Adresse schon vorher aus diesem Kopf. Braucht havora-proxy ≥ 0.20.0 (Caddy hängt `/run/havora-proxy` ein; `Breaks`).
   - Healthcheck `/accounts/login/` (braucht Django und die Datenbank), `Notify=healthy`, `HealthOnFailure=kill`, `HealthStartPeriod=600s` (erster Start mit Image und Migrationen), `StopTimeout=60`.
   - `MemoryHigh=1280M`, `MemoryMax=1536M`; gemessen siehe unten.
 - Mit `dms.office.enabled`: `havora-dms-tika` (127.0.0.1:8011, read-only) und `havora-dms-gotenberg` (127.0.0.1:8012; Chromium ohne JavaScript, nur lokale Dateien), je `MemoryMax=768M`.
@@ -95,7 +96,7 @@ Nur, was Paperless per Einstellung erlaubt, ohne Patch: `PAPERLESS_APP_TITLE` (`
 
 `havora status` (und Checkmk über den Local-Check):
 
-- **Dokumentenarchiv:** Container aktiv, Anmeldeseite nur mit Anmeldung über Authelia (kein Passwortfeld), letzter Abgleich erfolgreich und jünger als 2 Stunden.
+- **Dokumentenarchiv:** Container aktiv, Anmeldeseite (über den Unix-Socket) nur mit Anmeldung über Authelia (kein Passwortfeld), letzter Abgleich erfolgreich und jünger als 2 Stunden.
 - **Dokumentenarchiv Eingang:** Dateien, die seit über 30 Minuten im Eingangsordner liegen (nicht übernommen) → WARN mit Namen; Stand des Belegpostfachs.
 
 ## Speicher (gemessen)
