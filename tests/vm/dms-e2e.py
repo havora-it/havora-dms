@@ -328,7 +328,7 @@ def step_mail(word):
     # Der Spamordner wird nicht übernommen (Entscheidung 2026-11-02). Im
     # Testnetz stuft Stalwart den fremden Absender oft als Spam ein: dann
     # verschiebt der Test die Mail wie ein Verantwortlicher in den Posteingang
-    where = triage_spam(box, m["Message-ID"])
+    where = triage_spam(box, m["Subject"])
     print(f"OK Mail gefunden ({where})")
     # Nicht auf den Zeitplan (alle 10 min) warten
     for _ in range(12):
@@ -368,15 +368,19 @@ def imap_box(box):
     return conn
 
 
-def triage_spam(box, message_id, timeout=120):
-    """Wartet auf die Mail; liegt sie im Spamordner, wird sie in den Posteingang verschoben."""
+def triage_spam(box, subject, timeout=120):
+    """Wartet auf die Mail; liegt sie im Spamordner, wird sie in den Posteingang verschoben.
+
+    Gesucht wird nach dem Betreff wie in mail-e2e.py (freehold-mail); mit
+    der Suche nach dem Kopf Message-ID fand der Test die Mail nicht.
+    """
     t0 = time.time()
     while time.time() - t0 < timeout:
         conn = imap_box(box)
         try:
             for folder in ("INBOX", box["junk_folder"]):
                 conn.select(f'"{folder}"')
-                typ, data = conn.search(None, "HEADER", "Message-ID", message_id)
+                typ, data = conn.search(None, "SUBJECT", f'"{subject}"')
                 ids = data[0].split() if typ == "OK" and data and data[0] else []
                 if ids and folder == "INBOX":
                     return "im Posteingang"
@@ -389,7 +393,17 @@ def triage_spam(box, message_id, timeout=120):
         finally:
             conn.logout()
         time.sleep(5)
-    fail(f"Mail {message_id} nicht im Belegpostfach")
+    conn = imap_box(box)
+    try:
+        found = []
+        for folder in ("INBOX", box["junk_folder"]):
+            typ, data = conn.select(f'"{folder}"')
+            found.append(f"{folder}: {data[0].decode() if typ == 'OK' else typ}")
+        typ, folders = conn.list()
+    finally:
+        conn.logout()
+    fail(f"Mail {subject!r} nach {timeout} s nicht im Belegpostfach ({'; '.join(found)}; "
+         f"Ordner: {[f.decode() for f in folders or []]})")
 
 
 def step_spam_left(word):
