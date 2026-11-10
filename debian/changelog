@@ -1,3 +1,18 @@
+havora-dms (0.6.1) unstable; urgency=medium
+
+  * Abgleich (havora-dms-sync.service): gescheiterte Läufe mit wachsendem
+    Abstand wiederholen (RestartSteps=4, RestartMaxDelaySec=15min: 1, 2, 4,
+    8, 15 min) statt jede Minute, Startgrenze 20 statt 10 je Stunde. Die
+    Grenze zählt jeden Start; nach dem ersten apply war sie aufgebraucht,
+    solange Paperless startete, und der Abgleich blieb bis zu einer Stunde
+    gesperrt („start attempted too often“, dms-E2E).
+  * E2E: Belegpostfach aus dem Namespace „extern“ über die öffentliche
+    Adresse und Port 993 statt 127.0.0.1:4993 (dort lauscht im Namespace
+    nichts: „Connection refused“ und drei Folgefehler). Die Mail per
+    Betreff suchen: SEARCH HEADER Message-ID findet bei Stalwart nichts.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 01:00:00 +0100
+
 havora-dms (0.6.0) unstable; urgency=medium
 
   * Paperless nur noch über einen Unix-Socket (ADR 0037, Entscheidung

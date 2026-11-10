@@ -701,3 +701,15 @@ def test_paperless_unix_socket():
     assert 'HAVORA_DMS_SOCKET", "/run/havora-proxy/dms/paperless.sock"' in status
     for item in (text, render("proxy.caddy.j2"), status):
         assert "8010" not in item
+
+
+def test_sync_unit_start_limit():
+    """Wiederholungen mit Rückzug; die Startgrenze lässt Timer, apply und Starts von Hand Platz."""
+    unit = configparser.ConfigParser(strict=False, interpolation=None)
+    unit.optionxform = str
+    unit.read_string((ROOT / "debian" / "havora-dms.havora-dms-sync.service").read_text())
+    svc = unit["Service"]
+    assert svc["Restart"] == "on-failure" and svc["RestartSec"] == "1min"
+    assert svc["RestartSteps"] == "4" and svc["RestartMaxDelaySec"] == "15min"
+    # 1, 2, 4, 8, 15 min, dann alle 15 min (wie der Timer): unter der Grenze von 20 je Stunde
+    assert unit["Unit"]["StartLimitIntervalSec"] == "1h" and int(unit["Unit"]["StartLimitBurst"]) >= 20

@@ -328,7 +328,7 @@ def step_mail(word):
     # Der Spamordner wird nicht übernommen (Entscheidung 2026-11-02). Im
     # Testnetz stuft Stalwart den fremden Absender oft als Spam ein: dann
     # verschiebt der Test die Mail wie ein Verantwortlicher in den Posteingang
-    where = triage_spam(box, m["Message-ID"])
+    where = triage_spam(box, m["Subject"])
     print(f"OK Mail gefunden ({where})")
     # Nicht auf den Zeitplan (alle 10 min) warten
     for _ in range(12):
@@ -349,26 +349,38 @@ def step_mail(word):
 
 
 def imap_box(box):
+    """IMAPS-Verbindung zum Belegpostfach.
+
+    Vom Server selbst wie Paperless über 127.0.0.1 und den Port aus
+    dms-sync.json (4993). Aus dem Namespace "extern" ist 127.0.0.1 dessen
+    eigenes Loopback (dort lauscht nichts): dann über ADDR und den
+    öffentlichen Port 993, den nftables auf 4993 umleitet.
+    """
     password = json.loads(Path("/var/lib/havora/secrets/dms_mailbox.json").read_text())["password"]
+    addr, port = ("127.0.0.1", box["imap_port"]) if ADDR == "127.0.0.1" else (ADDR, 993)
 
     class Imap(imaplib.IMAP4_SSL):
         def _create_socket(self, timeout):
             return self.ssl_context.wrap_socket(imaplib.IMAP4._create_socket(self, timeout),
                                                 server_hostname=box["imap_host"])
-    conn = Imap("127.0.0.1", box["imap_port"], ssl_context=ssl.create_default_context(cafile=ROOT_PEM))
+    conn = Imap(addr, port, ssl_context=ssl.create_default_context(cafile=ROOT_PEM))
     conn.login(box["address"], password)
     return conn
 
 
-def triage_spam(box, message_id, timeout=120):
-    """Wartet auf die Mail; liegt sie im Spamordner, wird sie in den Posteingang verschoben."""
+def triage_spam(box, subject, timeout=120):
+    """Wartet auf die Mail; liegt sie im Spamordner, wird sie in den Posteingang verschoben.
+
+    Gesucht wird nach dem Betreff wie in mail-e2e.py (freehold-mail); mit
+    der Suche nach dem Kopf Message-ID fand der Test die Mail nicht.
+    """
     t0 = time.time()
     while time.time() - t0 < timeout:
         conn = imap_box(box)
         try:
             for folder in ("INBOX", box["junk_folder"]):
                 conn.select(f'"{folder}"')
-                typ, data = conn.search(None, "HEADER", "Message-ID", message_id)
+                typ, data = conn.search(None, "SUBJECT", f'"{subject}"')
                 ids = data[0].split() if typ == "OK" and data and data[0] else []
                 if ids and folder == "INBOX":
                     return "im Posteingang"
@@ -381,7 +393,17 @@ def triage_spam(box, message_id, timeout=120):
         finally:
             conn.logout()
         time.sleep(5)
-    fail(f"Mail {message_id} nicht im Belegpostfach")
+    conn = imap_box(box)
+    try:
+        found = []
+        for folder in ("INBOX", box["junk_folder"]):
+            typ, data = conn.select(f'"{folder}"')
+            found.append(f"{folder}: {data[0].decode() if typ == 'OK' else typ}")
+        typ, folders = conn.list()
+    finally:
+        conn.logout()
+    fail(f"Mail {subject!r} nach {timeout} s nicht im Belegpostfach ({'; '.join(found)}; "
+         f"Ordner: {[f.decode() for f in folders or []]})")
 
 
 def step_spam_left(word):
