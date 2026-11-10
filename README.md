@@ -6,6 +6,7 @@ Dokumentenarchiv von Havora Workspace auf Basis von [Paperless-ngx](https://gith
 
 - **Wofür:** Belege, Rechnungen, Verträge und Posteingang: Texterkennung (OCR, Deutsch und Englisch), Tags, Korrespondenten, Dokumenttypen, Volltextsuche, Workflows. Arbeitsdateien (gemeinsam bearbeitete Dokumente) gehören in die Dateiablage (havora-cloud).
 - **Eingänge:** Eingangsordner `/srv/hv/dms/consume` und mit havora-mail das Belegpostfach `belege@<domain>` (Abruf per IMAP, Anhänge werden übernommen, die Mail bleibt im Postfach).
+- **Erreichbarkeit (ADR 0042, ab 0.7.0):** `dms.<domain>` als `exposure` `dms.web`, Klasse `optional`, Standard **intern** (WireGuard, internes Netz). Öffentlich mit `havora exposure set dms.web public` (zieht das SSO mit); intern ist Paperless nur im Büro bzw. über VPN erreichbar. `/admin` (Django) bleibt immer intern (`import havora-only-internal`, havora-proxy ≥ 0.24.0).
 - **Anmeldung nur per SSO** über Authelia (2FA Pflicht), nur für Mitglieder der AD-Gruppen `havora-dms-users` (Nutzer) und `havora-dms-admins` (Superuser). Konten entstehen bei der ersten Anmeldung.
 
 Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `havora-dms/paperless`, freehold-images); der Hinweis „Paperless-ngx“ mit Version und Link bleibt in der Oberfläche sichtbar.
@@ -22,7 +23,7 @@ Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `hav
 | Broker und Cache (Celery) im gemeinsamen Valkey, Präfix `dms:` | havora-valkey ≥ 0.1.0 (`valkey`, Modul `valkey`) |
 | OIDC-Client `dms` bei Authelia, Zugang nur für die Gruppen aus `dms.access` | havora-identity (`oidc_clients`, `allowed_groups`) |
 | Umgebung mit Secrets (Datenbank, Valkey, SSO, SMTP) | `/srv/hv/dms/paperless.env` (0600 `hv-dms`) |
-| Adresse `dms.<domain>`, `/admin` (Django) nur intern | `/etc/havora/proxy.d/dms.caddy` |
+| Adresse `dms.<domain>` (Standard intern), `/admin` (Django) immer intern | `/etc/havora/proxy.d/dms.caddy` |
 | Abgleich (Timer alle 15 min, root; gescheiterte Läufe nach 1, 2, 4, 8, 15 min erneut, ab 0.6.1): AD-Gruppen, Belegpostfach, Rechte in Paperless, gesperrte AD-Konten | `/etc/havora/dms-sync.json`, `havora-dms-sync.timer` |
 | Erfassung für CrowdSec (Parser `andreasbrett/paperless-ngx-logs`) | `/etc/crowdsec/acquis.d/havora-dms.yaml` |
 | Quadlets | `havora-dms-paperless.container`; mit `dms.office.enabled` dazu `havora-dms-tika`, `havora-dms-gotenberg` |

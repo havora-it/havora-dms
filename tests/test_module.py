@@ -84,7 +84,9 @@ def render(name, quadlet=False, cfg=None):
         valkey=lambda: {"user": "dms", "password": "geheim-valkey_dms", "prefix": "dms:", "host": "127.0.0.1",
                         "port": 6379, "patterns": ["/0.celery.pidbox"],
                         "url": "redis://dms:geheim-valkey_dms@127.0.0.1:6379/0"},
-        smtp=smtp_helper(cfg))
+        smtp=smtp_helper(cfg),
+        # Nachbau von visibility() (havora-core >= 0.109.0): dms.web, Standard intern
+        visibility=lambda label: {"dms": ((cfg.get("access") or {}).get("exposure") or {}).get("dms.web", "internal")}[label])
     return env.get_template(name).render()
 
 
@@ -110,7 +112,9 @@ def test_module_contract():
     datasets = {d["name"]: d.get("properties", {}) for d in META["datasets"]}
     assert datasets == {"dms": {}, "dms/data": {}, "dms/media": {"recordsize": "1M"}, "dms/consume": {}}
     assert META["databases"] == ["paperless"] and META["valkey"] == {"patterns": ["/0.celery.pidbox"]}
-    assert META["hostnames"] == ["dms"]
+    # Namen nur unter exposure (ADR 0042)
+    assert "hostnames" not in META and "internal_hostnames" not in META
+    assert [(e["id"], e["class"], e["hostnames"]) for e in META["exposure"]] == [("web", "optional", ["dms"])]
     # Geräte-Passwort (bin/sync: dms_mailbox.json) gehört dem Modul, purge räumt es weg
     assert META["runtime_secrets"] == ["dms_mailbox"]
     (client,) = META["oidc_clients"]
@@ -275,13 +279,33 @@ def test_gotenberg_restricted():
 
 
 # --- Proxy, CrowdSec, Abgleich ---------------------------------------------
-def test_proxy_admin_internal():
-    text = render("proxy.caddy.j2")
-    assert text.count("dms.muster.de {") == 1 and "import havora-public" in text
+@pytest.mark.parametrize("visibility", ["internal", "public"])
+def test_proxy_admin_internal(visibility):
+    cfg = config()
+    if visibility == "public":
+        cfg["access"]["exposure"] = {"dms.web": "public"}
+    text = render("proxy.caddy.j2", cfg=cfg)
+    assert text.count("dms.muster.de {") == 1 and f"dms.muster.de {{\n\timport havora-{visibility}\n" in text
+    # /admin immer intern, auch wenn der Dienst öffentlich ist (havora-proxy >= 0.24.0)
     assert "@dms_admin path /admin /admin/*" in text
-    assert "not remote_ip 10.77.0.0/24 192.168.10.0/24 127.0.0.0/8 ::1" in text
+    admin = text[text.index("handle @dms_admin {"):]
+    assert admin.index("import havora-only-internal") < admin.index("reverse_proxy")
+    assert "remote_ip" not in text
     assert text.count("reverse_proxy unix//run/havora-proxy/dms/paperless.sock") == 2
     assert "8010" not in text
+
+
+def test_exposure_declaration():
+    (web,) = META["exposure"]
+    assert web.get("default", "internal") == "internal" and web["needs"] == ["identity.sso"]
+    for key in ("label", "reason", "if_internal"):
+        assert web[key]["de"] and web[key]["en"]
+    assert web["paths"] == [{"path": "/admin", "zone": "internal", "reason": web["paths"][0]["reason"]}]
+
+
+def test_module_lint_with_core():
+    modules = pytest.importorskip("havora.modules")
+    assert modules.lint_module(MODULE) == []
 
 
 def test_proxy_access_denied_page():

@@ -23,6 +23,9 @@ storage:
         # run-e2e.sh setzt den Fingerabdruck des Test-Tang ein
         - {url: http://10.91.0.20, thp: __TANG_THP__}
 access:
+  # ADR 0042: Standard intern; der E2E prüft auch von außen (Namespace extern)
+  exposure:
+    dms.web: public
   wireguard:
     address: 10.77.0.1/24
     peers:

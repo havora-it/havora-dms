@@ -34,7 +34,26 @@ requires: [host, identity, proxy, db, valkey]
 # Nur der Standardname; eine andere Adresse braucht ein ad_accounts aus der
 # Antwortdatei (offen, havora-core)
 ad_accounts: [havora-belege]
-hostnames: [dms]
+# Erreichbarkeit (ADR 0042, havora-core >= 0.120.0): dms.<domain>, Standard
+# intern. /admin (Django) bleibt immer intern (Template, import
+# havora-only-internal).
+exposure:
+  - id: web
+    class: optional
+    default: internal
+    hostnames: [dms]
+    needs: [identity.sso]
+    label: {de: Dokumentenarchiv (Paperless-ngx), en: Document archive (Paperless-ngx)}
+    reason:
+      de: Belege und Dokumente von unterwegs ablegen und finden
+      en: File and find receipts and documents on the road
+    if_internal:
+      de: Paperless nur im Büro bzw. über VPN.
+      en: Paperless only in the office or via VPN.
+    paths:
+      - path: /admin
+        zone: internal
+        reason: {de: Verwaltung von Django, en: Django administration}
 oidc_clients:
   # Secret oidc_dms; Callback von django-allauth (Anbieter-ID authelia)
   - id: dms
