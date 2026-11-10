@@ -10,7 +10,17 @@ havora-dms (0.7.0) unstable; urgency=medium
   * Depends havora-core (>= 0.120.0), havora-proxy (>= 0.24.0).
   * VM-E2E: access.exposure dms.web public (prüft von außen).
 
- -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 23:00:00 +0100
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 23:45:00 +0100
+
+havora-dms (0.6.2) unstable; urgency=medium
+
+  * Sitzung in Paperless 8 h statt drei Wochen (PAPERLESS_SESSION_COOKIE_AGE=
+    28800, Entscheidung 10.11.2026, betrieb/sitzungsdauer.md). Danach meldet
+    Paperless still über das SSO neu an, solange Authelia die Sitzung gelten
+    lässt. PAPERLESS_ACCOUNT_SESSION_REMEMBER=true ausdrücklich gesetzt
+    (sonst endet das Cookie mit dem Browser). Test und README ergänzt.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 23:30:00 +0100
 
 havora-dms (0.6.1) unstable; urgency=medium
 
