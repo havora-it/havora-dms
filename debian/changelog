@@ -1,4 +1,4 @@
-havora-dms (0.6.1) unstable; urgency=medium
+havora-dms (0.6.2) unstable; urgency=medium
 
   * Sitzung in Paperless 8 h statt drei Wochen (PAPERLESS_SESSION_COOKIE_AGE=
     28800, Entscheidung 10.11.2026, betrieb/sitzungsdauer.md). Danach meldet
@@ -7,6 +7,9 @@ havora-dms (0.6.1) unstable; urgency=medium
     (sonst endet das Cookie mit dem Browser). Test und README ergänzt.
 
  -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 23:30:00 +0100
+
+havora-dms (0.6.1) unstable; urgency=medium
+
   * Abgleich (havora-dms-sync.service): gescheiterte Läufe mit wachsendem
     Abstand wiederholen (RestartSteps=4, RestartMaxDelaySec=15min: 1, 2, 4,
     8, 15 min) statt jede Minute, Startgrenze 20 statt 10 je Stunde. Die
