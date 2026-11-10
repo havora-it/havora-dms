@@ -57,6 +57,7 @@ Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
   - Weitere Gruppen: Eine AD-Gruppe (z. B. `Buchhaltung`) und eine gleichnamige Gruppe in Paperless mit eigenen Rechten bzw. Freigaben ergeben eine Abteilung; Mitglieder kommen bei der nächsten Anmeldung dazu. Gruppen, die es nur in Paperless gibt, verliert ein Nutzer bei der Anmeldung.
 - **API und Apps:** Ohne Passwort-Anmeldung braucht eine App (z. B. Paperless Mobile) ein API-Token aus dem eigenen Profil. Anmeldeversuche mit Nutzer und Passwort an der API scheitern immer (SSO-Konten haben kein Passwort) und landen als „Login failed“ bei CrowdSec.
 - **Abmelden** führt über `sso.<domain>/logout` zurück.
+- **Sitzungsdauer 8 h** (`PAPERLESS_SESSION_COOKIE_AGE=28800`, Upstream 21 Tage; `betrieb/sitzungsdauer.md` in freehold-docs). Die Django-Sitzung gleitet nicht mit, sie läuft praktisch 8 h ab der Anmeldung. Danach leitet Paperless zur Anmeldung, und Authelia meldet still wieder an, solange dort die Sitzung gilt; sonst sind Passwort und 2FA nötig. Abmelden bei Authelia beendet eine laufende Paperless-Sitzung nicht. API-Tokens der Apps sind davon nicht betroffen.
 
 ## Eingänge
 

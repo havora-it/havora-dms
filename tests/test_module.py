@@ -211,6 +211,10 @@ def test_env_database_valkey_sso():
                    "secret": "geheim-oidc_dms",
                    "settings": {"server_url": "https://sso.muster.de", "token_auth_method": "client_secret_basic"}}
     assert env["PAPERLESS_LOGOUT_REDIRECT_URL"] == "https://sso.muster.de/logout?rd=https%3A//dms.muster.de%2F"
+    # Sitzung 8 h (Paperless 3.4: settings SESSION_COOKIE_AGE); mit
+    # SESSION_REMEMBER=false würde das Cookie zum Browser-Sitzungscookie
+    assert env["PAPERLESS_SESSION_COOKIE_AGE"] == "28800"
+    assert env["PAPERLESS_ACCOUNT_SESSION_REMEMBER"] == "true"
     assert env["REQUESTS_CA_BUNDLE"] == "/etc/ssl/certs/ca-certificates.crt"
     assert "PAPERLESS_TIKA_ENABLED" not in env
 
