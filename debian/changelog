@@ -1,3 +1,17 @@
+havora-dms (0.7.0) unstable; urgency=medium
+
+  * Erreichbarkeit nach ADR 0042: exposure dms.web (dms.<domain>) statt
+    hostnames, Klasse optional, Standard intern, needs identity.sso.
+    Öffentlich mit havora exposure set dms.web public. Caddy über
+    import havora-{{ visibility('dms') }}.
+  * /admin (Django) immer intern über den Baustein havora-only-internal
+    von havora-proxy (>= 0.24.0) statt eigener remote_ip-Liste: Damit
+    gelten auch die Netze der internen Karten und die Adressen des Servers.
+  * Depends havora-core (>= 0.120.0), havora-proxy (>= 0.24.0).
+  * VM-E2E: access.exposure dms.web public (prüft von außen).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Tue, 10 Nov 2026 23:45:00 +0100
+
 havora-dms (0.6.2) unstable; urgency=medium
 
   * Sitzung in Paperless 8 h statt drei Wochen (PAPERLESS_SESSION_COOKIE_AGE=

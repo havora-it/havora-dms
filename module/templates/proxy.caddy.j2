@@ -1,13 +1,14 @@
-{%- set internal = [config.access.wireguard.address | network] + config.access.internal_networks + ["127.0.0.0/8", "::1"] -%}
 {%- set groups = config.dms.access.user_groups + [config.dms.access.admin_group] -%}
 # Von havora verwaltet (Modul dms) – nicht von Hand ändern.
-# Dokumentenarchiv öffentlich (Anmeldung über Authelia); die Verwaltung von
-# Django (/admin) nur über WireGuard, access.internal_networks und vom
-# Server selbst (wie havora-internal). Paperless lauscht nur auf dem
-# Unix-Socket für Caddy (ab 0.6.0, ADR 0037): Diese Regeln, CrowdSec und
-# AppSec gelten für jeden Zugriff, auch vom Server selbst.
+# Dokumentenarchiv (Anmeldung über Authelia), Standard intern (exposure
+# dms.web, ADR 0042), öffentlich mit havora exposure set dms.web public. Die
+# Verwaltung von Django (/admin) bleibt immer intern: havora-only-internal
+# (havora-proxy >= 0.24.0) mit denselben Netzen wie havora-internal.
+# Paperless lauscht nur auf dem Unix-Socket für Caddy (ab 0.6.0, ADR
+# 0037): Diese Regeln, CrowdSec und AppSec gelten für jeden Zugriff, auch
+# vom Server selbst.
 {{ hostname('dms') }} {
-	import havora-public
+	import havora-{{ visibility('dms') }}
 	# Authelia weist Konten außerhalb der Gruppen aus dms.access mit
 	# access_denied ab (allowed_groups); Paperless zeigte dazu nur „Login
 	# cancelled“. Stattdessen eine Seite mit Grund und Abmelden beim SSO
@@ -33,8 +34,7 @@
 	}
 	@dms_admin path /admin /admin/*
 	handle @dms_admin {
-		@dms_external not remote_ip {{ internal | join(" ") }}
-		error @dms_external "nur intern erreichbar" 403
+		import havora-only-internal
 		reverse_proxy unix//run/havora-proxy/dms/paperless.sock
 	}
 	handle {
