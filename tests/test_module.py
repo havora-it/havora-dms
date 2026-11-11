@@ -123,8 +123,8 @@ def test_module_contract():
     assert "user_groups" in client["allowed_groups"] and "admin_group" in client["allowed_groups"]
     assert {e["template"] for e in META["files"]} == {p.name for p in (MODULE / "templates").iterdir()}
     assert {q["file"] for q in META["quadlets"]} == {p.name for p in (MODULE / "quadlet").iterdir()}
-    assert META["enable"] == ["havora-dms-rundir.service", "havora-dms-sync.timer"]
-    for name in ("bin/status", "bin/sync", "bin/branding"):
+    assert META["enable"] == ["havora-dms-rundir.service", "havora-dms-sync.timer", "havora-dms-contracts.timer"]
+    for name in ("bin/status", "bin/sync", "bin/branding", "bin/contracts"):
         assert os.access(MODULE / name, os.X_OK), name
     files = {e["template"]: e for e in META["files"]}
     assert files["paperless.env.j2"]["mode"] == "0600" and files["paperless.env.j2"]["owner"] == "hv-dms"
@@ -174,11 +174,14 @@ def test_schema_defaults():
     assert dms["mail_import"] == {"enabled": True, "address": "belege", "reviewers_group": "havora-dms-belege",
                                   "spam_review_days": 7}
     assert dms["office"]["enabled"] is False and dms["trash_days"] == 30
+    assert dms["contracts"] == {"enabled": True, "reminder_days": [60, 30, 7], "notify_owner": True,
+                                "notify_groups": [], "notify_addresses": []}
     v = jsonschema.Draft202012Validator(SCHEMA)
     assert not list(v.iter_errors({"dms": {"ocr": {"languages": ["deu", "fra"]}, "access": {"admin_group": "IT"}}}))
     for bad in ({"ocr": {"languages": ["tlh"]}}, {"access": {"user_groups": []}},
                 {"access": {"admin_group": "a,b"}}, {"mail_import": {"address": "Belege@x"}}, {"foo": 1},
-                {"title": "a\nb"}, {"workers": {"tasks": 9}}):
+                {"title": "a\nb"}, {"workers": {"tasks": 9}}, {"contracts": {"reminder_days": [400]}},
+                {"contracts": {"notify_addresses": ["a,b@x.de"]}}, {"contracts": {"foo": 1}}):
         assert list(v.iter_errors({"dms": bad})), bad
 
 
@@ -345,7 +348,9 @@ def test_sync_json():
                     "mailbox": {"address": "belege@muster.de", "account": "havora-belege",
                                 "imap_host": "mail.muster.de", "imap_port": 4993, "keyword": "havora-dms",
                                 "junk_folder": "Junk Mail", "reviewers_group": "havora-dms-belege",
-                                "spam_review_days": 7}}
+                                "spam_review_days": 7},
+                    "contracts": {"enabled": True, "reminder_days": [60, 30, 7], "notify_owner": True,
+                                  "notify_groups": [], "notify_addresses": []}}
     assert json.loads(render("sync.json.j2", cfg=config(mail=False)))["mailbox"] is None
     off = config({"mail_import": {"enabled": False}})
     assert json.loads(render("sync.json.j2", cfg=off))["mailbox"] is None

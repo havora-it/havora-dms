@@ -150,6 +150,60 @@
           "maximum": 3650,
           "default": 30,
           "description": "Tage, die gelöschte Dokumente im Papierkorb bleiben, bevor Paperless sie endgültig löscht (danach nur noch in Snapshots und im Backup)"
+        },
+        "contracts": {
+          "type": "object",
+          "additionalProperties": false,
+          "default": {},
+          "description": "Vertragsablage und Fristen (havora contracts, Timer havora-dms-contracts.timer, täglich): Dokumenttyp „Vertrag“ mit Feldern für Laufzeit und Kündigungsfrist legt der Abgleich immer an (havora-sign nutzt sie). Der Timer berechnet „Kündigen bis“, schreibt das Laufzeitende bei automatischer Verlängerung fort und erinnert per Mail an die Frist. Die Berechnung ist eine Hilfe, keine Rechtsberatung.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true,
+              "description": "Fristen berechnen, Laufzeiten fortschreiben und erinnern (Timer). Aus: Felder und Ansicht bleiben, nichts wird berechnet oder verschickt"
+            },
+            "reminder_days": {
+              "type": "array",
+              "maxItems": 6,
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 365
+              },
+              "default": [
+                60,
+                30,
+                7
+              ],
+              "description": "Erinnerung so viele Tage vor „Kündigen bis“ (je Frist und Stufe eine Mail; ist beim ersten Lauf schon eine spätere Stufe erreicht, nur eine). Leer: keine Erinnerungen"
+            },
+            "notify_owner": {
+              "type": "boolean",
+              "default": true,
+              "description": "Eigentümer des Vertragsdokuments in Paperless erinnern (Mailadresse aus dem SSO)"
+            },
+            "notify_groups": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/dms_ad_group"
+              },
+              "default": [],
+              "description": "Zusätzlich alle Mitglieder dieser Gruppen in Paperless (AD-Gruppen, übernommen bei der Anmeldung per SSO) erinnern"
+            },
+            "notify_addresses": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "maxLength": 254,
+                "pattern": "^[^@\\s,]+@[^@\\s,]+\\.[^@\\s,]+$"
+              },
+              "default": [],
+              "description": "Zusätzliche Empfänger der Erinnerung (Mailadressen). Ohne jeden Empfänger gehen Erinnerungen an die Mitglieder von dms.access.admin_group"
+            }
+          }
         }
       }
     }

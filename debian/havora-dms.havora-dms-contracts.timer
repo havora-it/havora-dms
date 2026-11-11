@@ -1,0 +1,13 @@
+[Unit]
+Description=Havora Workspace: Fristen der Verträge täglich prüfen
+
+[Timer]
+# Morgens, damit Erinnerungen zu Arbeitsbeginn im Postfach liegen; ein
+# verpasster Lauf (Server aus) wird beim Start nachgeholt
+OnCalendar=*-*-* 06:30
+RandomizedDelaySec=20min
+Persistent=true
+Unit=havora-dms-contracts.service
+
+[Install]
+WantedBy=timers.target

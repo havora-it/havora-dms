@@ -1,0 +1,22 @@
+[Unit]
+Description=Havora Workspace: Fristen der Verträge im Dokumentenarchiv (Kündigen bis, Verlängerung, Erinnerung)
+After=havora-unlock.service havora-dms-sync.service
+# Nur mit entsperrten Daten (Home von hv-dms) und eingerichtetem Modul
+ConditionPathIsMountPoint=/srv/hv/dms
+ConditionPathExists=/etc/havora/dms-sync.json
+# Wiederholungen nach einem Fehlschlag (z. B. Paperless startet nach einem
+# Update gerade neu): 15 min, 30 min, 1 h, dann alle 2 h
+StartLimitIntervalSec=1d
+StartLimitBurst=12
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/havora/modules/dms/bin/contracts
+TimeoutStartSec=1800
+Restart=on-failure
+RestartSec=15min
+RestartSteps=3
+RestartMaxDelaySec=2h
+# Zustand (letzter Lauf, verschickte Erinnerungen) neben dem des Abgleichs
+StateDirectory=havora-dms
+StateDirectoryMode=0700
