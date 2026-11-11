@@ -9,7 +9,8 @@
 # in einem apply, Anmeldung per SSO mit TOTP, Nicht-Mitglied abgewiesen,
 # Superuser nach AD-Gruppe, PDF über den Eingangsordner mit durchsuchbarem
 # OCR-Text, Mail mit Anhang an das Belegpostfach landet in Paperless,
-# Valkey nur mit Präfix, CrowdSec, Neustart mit Tang, Speicher je Dienst.
+# Valkey nur mit Präfix, CrowdSec, Neustart mit Tang, Speicher je Dienst,
+# Kalender-Feed der Vertragsfristen (ab 0.9.0).
 # Danach VM löschen (--keep: behalten).
 #
 # Aufruf: run-e2e.sh <eingabe> [--keep]
@@ -157,6 +158,8 @@ check "PDF (nur Bild) über den Eingangsordner, OCR-Text erkannt" dms_loc consum
 check "Volltextsuche als e2e-bert findet das Kennwort (von außen)" dms_ext search e2e-bert Bananenkiste
 check "Mail mit PDF-Anhang an belege@$domain landet in Paperless" dms_ext mail Kirschkuchen
 check "Volltextsuche als e2e-anna findet den Mail-Anhang" dms_ext search e2e-anna Kirschkuchen
+check "Kalender-Feed: Vertrag von e2e-anna, Rechte, 404, kein Token im Journal, Sperren" dms_loc calendar Bananenkiste e2e-anna e2e-bert
+check "Kalender-Feed von außen 403" dms_ext calendar-extern e2e-anna
 check "Mail bleibt im Postfach, markiert (IMAP-Schlüsselwort havora-dms)" sut "python3 - <<'PY'
 import imaplib, json, ssl
 box = json.load(open('/etc/havora/dms-sync.json'))['mailbox']
@@ -204,6 +207,7 @@ check "Anmeldung per SSO nach Neustart, Suche findet beide Dokumente" sh -c "ssh
 check "Eingangsordner nach Neustart" dms_loc consume Apfelstrudel
 check "Status nach Neustart ohne WARN/CRIT (außer Wiederherstellung)" sh -c "for i in \$(seq 18); do ssh $ssh_opts root@$ip \"bash /root/e2e/full-checks.sh status 'Havora Wiederherstellung'\" >/dev/null 2>&1 && exit 0; sleep 10; done; ssh $ssh_opts root@$ip \"bash /root/e2e/full-checks.sh status 'Havora Wiederherstellung'\""
 check "Speicher nach Neustart" memory "nach Neustart"
+check "Kalender-Feed nach Neustart, nach Sperre des AD-Kontos weg (zuletzt: sperrt e2e-anna)" dms_loc calendar-locked e2e-anna
 sut "$as_dms podman exec havora-dms-paperless sh -c 'du -sh /usr/src/paperless/media /usr/src/paperless/data'" 2>/dev/null | sed 's/^/       Belegung: /'
 
 sut "cat /root/speicher.tsv" >"$out-speicher.tsv" 2>/dev/null

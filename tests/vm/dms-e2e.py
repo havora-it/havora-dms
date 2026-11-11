@@ -466,11 +466,115 @@ def step_bruteforce(count="7"):
         browser.request("GET", f"https://{host('dms')}/api/documents/", headers={"Authorization": f"Basic {auth}"})
     print(f"OK {count} falsche Anmeldungen an /api/ von {ADDR}")
 
+# --- Kalender-Feed der Vertragsfristen (ab 0.9.0) ---------------------------
+CALENDAR = "/usr/share/havora/modules/dms/bin/calendar"
+CALENDAR_URLS = Path("/root/e2e-calendar-urls.json")
+MAKE_CONTRACT = r"""
+import datetime, json, sys
+from django.contrib.auth.models import User
+from documents.models import CustomField, CustomFieldInstance, Document, DocumentType
+word, owner = sys.argv[-2], sys.argv[-1]
+doc = Document.objects.filter(content__icontains=word).order_by("id").first()
+doc.document_type = DocumentType.objects.get(name="Vertrag")
+doc.owner = User.objects.get(username=owner)
+doc.title = "E2E Vertrag; Strom, Büro"
+doc.save()
+def opt(field, label):
+    return next(o["id"] for o in field.extra_data["select_options"] if o["label"] == label)
+f = {n: CustomField.objects.get(name=n) for n in ("Laufzeitende", "Kündigungsfrist", "Vertragsstatus", "Kündigen bis")}
+end = datetime.date.today() + datetime.timedelta(days=200)
+CustomFieldInstance.objects.update_or_create(document=doc, field=f["Laufzeitende"], defaults={"value_date": end})
+CustomFieldInstance.objects.update_or_create(document=doc, field=f["Kündigungsfrist"], defaults={"value_select": opt(f["Kündigungsfrist"], "3 Monate")})
+CustomFieldInstance.objects.update_or_create(document=doc, field=f["Vertragsstatus"], defaults={"value_select": opt(f["Vertragsstatus"], "aktiv")})
+print(json.dumps({"id": doc.id}))
+"""
+
+
+def run_calendar(*args):
+    done = subprocess.run([CALENDAR, *args], capture_output=True, text=True, timeout=600)
+    if done.returncode != 0:
+        fail(f"calendar {args[0]}: {done.stderr.strip()[-300:]}")
+    return done.stdout
+
+
+def step_calendar(word, owner, other):
+    """Vertrag (Eigentümer owner) aus dem Dokument mit word; Feeds für owner und other, Abruf intern."""
+    # Argumente gehen nicht durch manage.py shell -c: Kennwort und Nutzer im Code einsetzen
+    code = MAKE_CONTRACT.replace('sys.argv[-2], sys.argv[-1]', f'{word!r}, {owner!r}')
+    done = paperless("python3", "manage.py", "shell", "-v", "0", "-c", code)
+    if done.returncode != 0:
+        fail(f"Vertrag anlegen: {done.stderr.decode()[-300:]}")
+    subprocess.run(["systemctl", "start", "havora-dms-contracts.service"], check=True, timeout=1800)
+    urls = {}
+    for user in (owner, other):
+        urls[user] = next(x for x in run_calendar("issue", user).splitlines() if x.startswith("https://"))
+    CALENDAR_URLS.write_text(json.dumps(urls))
+    CALENDAR_URLS.chmod(0o600)
+    browser = Browser()
+    status, headers, data = browser.request("GET", urls[owner])
+    text = data.decode()
+    if status != 200 or not headers.get("content-type", "").startswith("text/calendar"):
+        fail(f"Feed von {owner}: HTTP {status} {headers.get('content-type')}")
+    if "SUMMARY:Kündigen bis: E2E Vertrag\\; Strom\\, Büro" not in text.replace("\r\n ", "") or "BEGIN:VALARM" not in text:
+        fail(f"Feed von {owner} ohne Termin Kündigen bis: {text[:400]!r}")
+    print(f"OK Feed von {owner}: Termin Kündigen bis mit Erinnerungen")
+    status, _, data = browser.request("GET", urls[other])
+    if status != 200 or b"BEGIN:VEVENT" in data:
+        fail(f"Feed von {other}: HTTP {status}, Vertrag von {owner} sichtbar?")
+    print(f"OK Feed von {other}: ohne den Vertrag von {owner} (Rechte aus Paperless)")
+    bogus = urls[owner].rsplit("/", 1)[0] + "/" + secrets.token_urlsafe(32) + ".ics"
+    status, _, _ = browser.request("GET", bogus)
+    if status != 404:
+        fail(f"unbekanntes Token: HTTP {status}, erwartet 404")
+    print("OK unbekanntes Token: 404")
+    tokens = [u.rsplit("/", 1)[1][:-4] for u in urls.values()]
+    uid = subprocess.run(["id", "-u", "hv-proxy"], capture_output=True, text=True, check=True).stdout.strip()
+    logs = subprocess.run(["journalctl", f"_UID={uid}", "--since", "-15min", "-o", "cat"],
+                          capture_output=True, text=True).stdout
+    logs += subprocess.run(["journalctl", "-u", "havora-dms-calendar.service", "--since", "-15min", "-o", "cat"],
+                           capture_output=True, text=True).stdout
+    if any(t in logs for t in tokens):
+        fail("Token im Journal (Caddy oder havora-dms-calendar)")
+    print("OK kein Token im Journal")
+    run_calendar("revoke", other)
+    status, _, _ = browser.request("GET", urls[other])
+    if status != 404:
+        fail(f"gesperrtes Token: HTTP {status}, erwartet 404")
+    print(f"OK Token von {other} gesperrt: 404")
+
+
+def step_calendar_extern(owner):
+    """Feed von außen: 403 (nur intern)."""
+    url = json.loads(CALENDAR_URLS.read_text())[owner]
+    status, _, _ = Browser().request("GET", url)
+    if status != 403:
+        fail(f"Feed von {ADDR}: HTTP {status}, erwartet 403")
+    print(f"OK Feed von {ADDR}: 403")
+
+
+def step_calendar_locked(owner):
+    """Feed nach Neustart wieder da (/run); nach der Sperre des AD-Kontos (Abgleich) weg."""
+    url = json.loads(CALENDAR_URLS.read_text())[owner]
+    subprocess.run(["systemctl", "start", "havora-dms-calendar.service"], check=True, timeout=600)
+    status, _, _ = Browser().request("GET", url)
+    if status != 200:
+        fail(f"Feed von {owner} nach Neustart: HTTP {status}, erwartet 200")
+    print(f"OK Feed von {owner} nach Neustart neu erzeugt")
+    subprocess.run(["samba-tool", "user", "disable", owner], check=True, capture_output=True, timeout=120)
+    subprocess.run(["systemctl", "start", "havora-dms-sync.service"], check=True, timeout=1800)
+    subprocess.run(["systemctl", "start", "havora-dms-calendar.service"], check=True, timeout=600)
+    status, _, _ = Browser().request("GET", url)
+    if status != 404:
+        fail(f"Feed nach Sperre von {owner}: HTTP {status}, erwartet 404")
+    print(f"OK Feed nach Sperre von {owner}: 404")
+
 
 def main():
     steps = {"sso": step_sso, "denied": step_denied, "password-login": step_password_login,
              "consume": step_consume, "search": step_search, "mail": step_mail,
-             "admin-extern": step_admin_extern, "bruteforce": step_bruteforce, "spam-left": step_spam_left, "spam-read": step_spam_read}
+             "admin-extern": step_admin_extern, "bruteforce": step_bruteforce, "spam-left": step_spam_left, "spam-read": step_spam_read,
+             "calendar": step_calendar, "calendar-extern": step_calendar_extern,
+             "calendar-locked": step_calendar_locked}
     if len(sys.argv) < 2 or sys.argv[1] not in steps:
         print(__doc__.strip(), file=sys.stderr)
         sys.exit(2)

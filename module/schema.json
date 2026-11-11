@@ -202,6 +202,16 @@
               },
               "default": [],
               "description": "Zusätzliche Empfänger der Erinnerung (Mailadressen). Ohne jeden Empfänger gehen Erinnerungen an die Mitglieder von dms.access.admin_group"
+            },
+            "ics": {
+              "type": "boolean",
+              "default": true,
+              "description": "Kalender-Feed der Fristen (ICS) je Nutzer mit persönlichem Token, nur intern: dms.<domain>/havora-calendar/<token>.ics (Token per /usr/share/havora/modules/dms/bin/calendar issue <nutzer>). Termine „Kündigen bis“ der aktiven Verträge, die der Nutzer in Paperless sehen darf, Erinnerungen nach reminder_days. Aus: alle Feeds werden gelöscht, Tokens bleiben"
+            },
+            "ics_term_end": {
+              "type": "boolean",
+              "default": false,
+              "description": "Im Kalender-Feed zusätzlich das Laufzeitende als Termin (ohne Erinnerung)"
             }
           }
         }

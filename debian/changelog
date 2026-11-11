@@ -1,3 +1,20 @@
+havora-dms (0.9.0) unstable; urgency=medium
+
+  * Kalender-Feed der Vertragsfristen (ICS, RFC 5545) je Nutzer:
+    ganztägige Termine „Kündigen bis“ mit Erinnerungen nach
+    dms.contracts.reminder_days, optional „Laufzeitende“, nur aktive
+    Verträge, die der Nutzer in Paperless sehen darf, Link zum Dokument.
+  * Persönliches, widerrufbares Token in der Adresse
+    dms.<domain>/havora-calendar/<token>.ics (bin/calendar issue, revoke,
+    list); immer intern, ohne Zugriffsprotokoll. Gesperrte AD-Konten
+    verlieren ihren Feed beim nächsten Lauf.
+  * Statische Dateien unter /run/havora-proxy/dms-calendar, erzeugt von
+    havora-dms-calendar.timer (alle 15 min, root); kein eigener Dienst.
+  * Antwortdatei: dms.contracts.ics (Standard an), ics_term_end.
+  * havora status: Kalender-Feed im Dienst „Dokumentenarchiv Verträge“.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Wed, 11 Nov 2026 18:00:00 +0100
+
 havora-dms (0.8.0) unstable; urgency=medium
 
   * Vertragsablage (Entscheidung 11.11.2026): Der Abgleich legt den

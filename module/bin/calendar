@@ -1,0 +1,306 @@
+#!/usr/bin/python3 -I
+"""Kalender-Feed der Vertragsfristen (ICS) je Nutzer (havora-dms-calendar.service, alle 15 min, root).
+
+Jeder Nutzer mit persönlichem Token bekommt eine Datei
+/run/havora-proxy/dms-calendar/<token>.ics mit den Terminen „Kündigen bis“
+(und, mit dms.contracts.ics_term_end, „Laufzeitende“) der aktiven Verträge,
+die er in Paperless sehen darf. Caddy liefert sie unter
+https://dms.<domain>/havora-calendar/<token>.ics aus, nur intern und ohne
+Zugriffsprotokoll (das Token steht im Pfad).
+
+Token sperren: revoke (Datei sofort weg). Gesperrte AD-Konten (locked.json
+des Abgleichs) und in Paperless deaktivierte Nutzer bekommen keinen Feed,
+ihre Datei verschwindet beim nächsten Lauf; das Token bleibt gespeichert und
+gilt wieder, wenn das Konto freigegeben ist (revoke löscht es endgültig).
+
+Aufruf:
+  calendar [run]                 Feeds erzeugen (Timer)
+  calendar issue NUTZER [--new]  Token anlegen (--new: ersetzen) und Adresse ausgeben
+  calendar revoke NUTZER         Token löschen, Feed sofort weg
+  calendar list                  Nutzer mit Token (ohne Token, nur Kurzkennung)
+Optionen: --config DATEI (Standard /etc/havora/dms-sync.json)
+
+Tokens: /var/lib/havora-dms/calendar-tokens.json (0600 root). Zustand für
+bin/status: /var/lib/havora-dms/calendar.json. Tokens erscheinen nie im
+Journal; nur issue gibt die Adresse auf dem Terminal aus.
+Umgebung für Tests: HAVORA_DMS_STATE, HAVORA_DMS_EXEC (ersetzt „podman exec“),
+HAVORA_DMS_CALENDAR_DIR, HAVORA_DMS_NOW (ISO-Zeit).
+"""
+import datetime
+import grp
+import json
+import os
+import pwd
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_calendar as hcal  # noqa: E402
+
+CONFIG = Path("/etc/havora/dms-sync.json")
+STATE_DIR = Path(os.environ.get("HAVORA_DMS_STATE", "/var/lib/havora-dms"))
+FEED_DIR = Path(os.environ.get("HAVORA_DMS_CALENDAR_DIR", "/run/havora-proxy/dms-calendar"))
+PATH_PREFIX = "/havora-calendar/"
+USER = "hv-dms"
+PROXY_GROUP = "hv-proxy"
+CONTAINER = "havora-dms-paperless"
+JOB = "/havora/calendar_job.py"
+
+
+class JobError(Exception):
+    pass
+
+
+def write_json(path, data, mode=0o600):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    os.fchmod(fd, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def read_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return default
+
+
+def now():
+    forced = os.environ.get("HAVORA_DMS_NOW")
+    if forced:
+        return datetime.datetime.fromisoformat(forced)
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def proxy_gid():
+    if os.geteuid() != 0:
+        return None
+    try:
+        return grp.getgrnam(PROXY_GROUP).gr_gid
+    except KeyError:
+        return None
+
+
+def feed_dir():
+    """Verzeichnis der Feeds: 0710 root:hv-proxy (Caddy darf Dateien öffnen, nicht auflisten)."""
+    FEED_DIR.mkdir(mode=0o710, parents=True, exist_ok=True)
+    gid = proxy_gid()
+    if gid is not None:
+        os.chown(FEED_DIR, 0, gid)
+    os.chmod(FEED_DIR, 0o710)
+    return FEED_DIR
+
+
+def feed_files():
+    if not FEED_DIR.is_dir():
+        return {}
+    return {p.stem: p for p in FEED_DIR.glob("*.ics") if hcal.token_ok(p.stem)}
+
+
+def write_feed(token, text):
+    """Feed schreiben, nur wenn er sich ändert; 0640 root:hv-proxy. True, wenn geschrieben."""
+    target = feed_dir() / f"{token}.ics"
+    try:
+        if target.read_text(encoding="utf-8", newline="") == text:
+            return False
+    except FileNotFoundError:
+        pass
+    fd, tmp = tempfile.mkstemp(dir=FEED_DIR, prefix=".feed.")
+    os.fchmod(fd, 0o640)
+    gid = proxy_gid()
+    if gid is not None:
+        os.fchown(fd, 0, gid)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    os.replace(tmp, target)
+    return True
+
+
+def remove_feed(token):
+    try:
+        (FEED_DIR / f"{token}.ics").unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def container_active():
+    if os.environ.get("HAVORA_DMS_EXEC"):
+        return True
+    done = subprocess.run(["systemctl", "--user", "-M", f"{USER}@", "is-active", f"{CONTAINER}.service"],
+                          capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    return done.stdout.strip() == "active"
+
+
+def podman_exec(args, data):
+    forced = os.environ.get("HAVORA_DMS_EXEC")
+    if forced:
+        cmd = [forced, *args]
+    else:
+        uid = pwd.getpwnam(USER).pw_uid
+        cmd = ["runuser", "-u", USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+               f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", "podman", "exec", "-i",
+               "-w", "/usr/src/paperless/src", CONTAINER, *args]
+    return subprocess.run(cmd, input=json.dumps(data), capture_output=True, text=True, timeout=600, cwd="/")
+
+
+def run_job(users):
+    done = podman_exec(["python3", "manage.py", "shell", "-v", "0", "-c", f"exec(open({JOB!r}).read())"],
+                       {"users": users})
+    lines = [line for line in done.stdout.splitlines() if line.strip()]
+    if done.returncode != 0 or not lines:
+        raise JobError(f"Lauf in Paperless gescheitert: {(done.stderr or done.stdout).strip()[-400:]}")
+    try:
+        return json.loads(lines[-1])
+    except ValueError as e:
+        raise JobError(f"unerwartete Ausgabe {lines[-1][:200]!r}") from e
+
+
+def tokens_path():
+    return STATE_DIR / "calendar-tokens.json"
+
+
+def read_tokens():
+    data = read_json(tokens_path(), {})
+    return {u: e for u, e in data.items() if isinstance(e, dict) and hcal.token_ok(e.get("token"))}
+
+
+def locked_users():
+    """Nutzer in Paperless, die der Abgleich wegen eines gesperrten AD-Kontos deaktiviert hat."""
+    return {e.get("user") for e in read_json(STATE_DIR / "locked.json", []) if isinstance(e, dict)}
+
+
+def generate(conf):
+    """Feeds erzeugen; gibt den Zustand für calendar.json zurück."""
+    stamp = now()
+    contracts = conf.get("contracts") or {}
+    tokens = read_tokens()
+    if not contracts.get("ics", True):
+        removed = sum(remove_feed(t) for t in feed_files())
+        return {"time": stamp.isoformat(timespec="seconds"), "ok": True, "enabled": False, "removed": removed}
+    # Gesperrte Konten sofort, auch wenn Paperless gerade nicht läuft
+    locked = locked_users()
+    for user in locked & set(tokens):
+        remove_feed(tokens[user]["token"])
+    wanted = {e["token"] for u, e in tokens.items() if u not in locked}
+    for token, _ in feed_files().items():
+        if token not in wanted:
+            remove_feed(token)
+    state = {"time": stamp.isoformat(timespec="seconds"), "enabled": True, "tokens": len(tokens)}
+    users = sorted(u for u in tokens if u not in locked)
+    if not users:
+        return {**state, "ok": True, "feeds": 0, "contracts": 0, "inactive": sorted(locked & set(tokens)),
+                "unknown": []}
+    if not container_active():
+        raise JobError(f"{CONTAINER}.service nicht aktiv (systemctl --user -M {USER}@ status {CONTAINER})")
+    result = run_job(users)
+    if "error" in result:
+        raise JobError(result["error"])
+    url = conf.get("url") or ""
+    host = urllib.parse.urlsplit(url).hostname or "havora"
+    all_contracts = {int(k): hcal.contract_from_json(v) for k, v in result.get("contracts", {}).items()}
+    feeds = written = 0
+    for user, ids in (result.get("visible") or {}).items():
+        if user not in tokens:
+            continue
+        text = hcal.calendar([all_contracts[i] for i in ids if i in all_contracts], host, url, stamp,
+                             contracts.get("reminder_days") or [], bool(contracts.get("ics_term_end")))
+        written += write_feed(tokens[user]["token"], text)
+        feeds += 1
+    gone = set(result.get("inactive") or []) | set(result.get("unknown") or [])
+    for user in gone & set(tokens):
+        remove_feed(tokens[user]["token"])
+    return {**state, "ok": True, "feeds": feeds, "written": written, "contracts": len(all_contracts),
+            "inactive": sorted(set(result.get("inactive") or []) | (locked & set(tokens))),
+            "unknown": sorted(result.get("unknown") or [])}
+
+
+def cmd_run(conf):
+    state_path = STATE_DIR / "calendar.json"
+    try:
+        state = generate(conf)
+    except (JobError, OSError, subprocess.SubprocessError) as e:
+        write_json(state_path, {"time": now().isoformat(timespec="seconds"), "ok": False, "enabled": True,
+                                "error": str(e)})
+        print(f"havora-dms calendar: {e}", file=sys.stderr)
+        return 1
+    write_json(state_path, state)
+    if not state["enabled"]:
+        print("Kalender: abgeschaltet (dms.contracts.ics)")
+    else:
+        print(f"Kalender: {state['feeds']} Feed(s), {state['contracts']} aktive Verträge, "
+              f"ohne Feed (gesperrt/deaktiviert): {len(state['inactive'])}, unbekannt: {len(state['unknown'])}")
+    return 0
+
+
+def cmd_issue(conf, user, renew):
+    tokens = read_tokens()
+    if user in tokens and not renew:
+        token = tokens[user]["token"]
+    else:
+        if user in tokens:
+            remove_feed(tokens[user]["token"])
+        token = hcal.new_token()
+        tokens[user] = {"token": token, "created": now().isoformat(timespec="seconds")}
+        write_json(tokens_path(), tokens)
+    url = (conf.get("url") or "https://dms.<domain>").rstrip("/")
+    print(f"Kalender-Adresse für {user} (persönlich, nicht weitergeben; nur intern bzw. über VPN):")
+    print(f"{url}{PATH_PREFIX}{token}.ics")
+    code = cmd_run(conf)
+    if code:
+        print("Hinweis: Feed noch nicht erzeugt, der Timer holt es nach.", file=sys.stderr)
+    return 0
+
+
+def cmd_revoke(user):
+    tokens = read_tokens()
+    entry = tokens.pop(user, None)
+    if entry is None:
+        print(f"{user}: kein Token", file=sys.stderr)
+        return 1
+    remove_feed(entry["token"])
+    write_json(tokens_path(), tokens)
+    print(f"{user}: Token {hcal.token_id(entry['token'])} gesperrt, Feed gelöscht")
+    return 0
+
+
+def cmd_list():
+    files = feed_files()
+    for user, entry in sorted(read_tokens().items()):
+        present = "Feed vorhanden" if entry["token"] in files else "kein Feed"
+        print(f"{user}\t{hcal.token_id(entry['token'])}\t{entry.get('created', '?')}\t{present}")
+    return 0
+
+
+def main(argv):
+    args, path, renew = [], CONFIG, False
+    rest = argv[1:]
+    while rest:
+        if rest[0] == "--config" and len(rest) > 1:
+            path, rest = Path(rest[1]), rest[2:]
+        elif rest[0] == "--new":
+            renew, rest = True, rest[1:]
+        else:
+            args.append(rest[0])
+            rest = rest[1:]
+    command = args[0] if args else "run"
+    if command == "list" and len(args) == 1:
+        return cmd_list()
+    if command == "revoke" and len(args) == 2:
+        return cmd_revoke(args[1])
+    conf = json.loads(path.read_text())
+    if command == "run" and len(args) <= 1:
+        return cmd_run(conf)
+    if command == "issue" and len(args) == 2:
+        return cmd_issue(conf, args[1], renew)
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

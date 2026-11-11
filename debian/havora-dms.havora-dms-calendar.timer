@@ -1,0 +1,13 @@
+[Unit]
+Description=Havora Workspace: Kalender-Feed der Vertragsfristen regelmäßig erneuern
+
+[Timer]
+OnActiveSec=2min
+OnBootSec=6min
+# 15 min wie der Abgleich: Änderungen in Paperless und gesperrte Konten
+# kommen bald im Feed an (Kalender holen ihn ohnehin nur stündlich)
+OnUnitActiveSec=15min
+Unit=havora-dms-calendar.service
+
+[Install]
+WantedBy=timers.target
