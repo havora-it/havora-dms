@@ -1,0 +1,136 @@
+#!/usr/bin/python3 -I
+"""Fristen der Verträge im Dokumentenarchiv (havora-dms-contracts.service, täglich, root).
+
+Führt lib/contracts_job.py per podman exec im Container havora-dms-paperless
+aus (Django, Mail über die SMTP-Einstellungen von Paperless): „Kündigen bis“
+aus Laufzeitende und Kündigungsfrist berechnen, Laufzeitende bei
+automatischer Verlängerung fortschreiben (altes Datum als Notiz),
+Erinnerungen per Mail an den Eigentümer des Vertrags bzw. die Empfänger aus
+dms.contracts. Die Fristberechnung ist eine Hilfe, keine Rechtsberatung.
+
+Einstellungen: Abschnitt „contracts“ in /etc/havora/dms-sync.json (von
+havora apply). Zustand: /var/lib/havora-dms/contracts.json (letzter Lauf,
+Ergebnis, Fehler; für bin/status) und contracts-sent.json (verschickte
+Erinnerungen je Dokument, Frist und Stufe).
+
+Aufruf: contracts [--config DATEI] [--today JJJJ-MM-TT]
+Umgebung für Tests: HAVORA_DMS_STATE, HAVORA_DMS_EXEC (ersetzt „podman exec“).
+"""
+import datetime
+import json
+import os
+import pwd
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# Rechenregeln (lib/havora_contracts.py): Aufräumen der gemerkten Erinnerungen
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import havora_contracts as hc  # noqa: E402
+
+CONFIG = Path("/etc/havora/dms-sync.json")
+STATE_DIR = Path(os.environ.get("HAVORA_DMS_STATE", "/var/lib/havora-dms"))
+USER = "hv-dms"
+CONTAINER = "havora-dms-paperless"
+JOB = "/havora/contracts_job.py"
+
+
+class JobError(Exception):
+    pass
+
+
+def write_json(path, data):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
+def read_json(path, default):
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return default
+
+
+def container_active():
+    if os.environ.get("HAVORA_DMS_EXEC"):
+        return True
+    done = subprocess.run(["systemctl", "--user", "-M", f"{USER}@", "is-active", f"{CONTAINER}.service"],
+                          capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+    return done.stdout.strip() == "active"
+
+
+def podman_exec(args, data):
+    forced = os.environ.get("HAVORA_DMS_EXEC")
+    if forced:
+        cmd = [forced, *args]
+    else:
+        uid = pwd.getpwnam(USER).pw_uid
+        cmd = ["runuser", "-u", USER, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+               f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", "podman", "exec", "-i",
+               "-w", "/usr/src/paperless/src", CONTAINER, *args]
+    return subprocess.run(cmd, input=json.dumps(data), capture_output=True, text=True, timeout=1800, cwd="/")
+
+
+def run_job(spec):
+    done = podman_exec(["python3", "manage.py", "shell", "-v", "0", "-c", f"exec(open({JOB!r}).read())"], spec)
+    lines = [line for line in done.stdout.splitlines() if line.strip()]
+    if done.returncode != 0 or not lines:
+        raise JobError(f"Lauf in Paperless gescheitert: {(done.stderr or done.stdout).strip()[-400:]}")
+    try:
+        return json.loads(lines[-1])
+    except ValueError as e:
+        raise JobError(f"unerwartete Ausgabe {lines[-1][:200]!r}") from e
+
+
+def main(argv):
+    path, today = CONFIG, datetime.date.today()
+    args = argv[1:]
+    while args:
+        if args[0] == "--config" and len(args) > 1:
+            path, args = Path(args[1]), args[2:]
+        elif args[0] == "--today" and len(args) > 1:
+            today, args = datetime.date.fromisoformat(args[1]), args[2:]
+        else:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    state_path, sent_path = STATE_DIR / "contracts.json", STATE_DIR / "contracts-sent.json"
+    conf = json.loads(path.read_text())
+    contracts = conf.get("contracts") or {}
+    if not contracts.get("enabled"):
+        write_json(state_path, {"time": now, "ok": True, "enabled": False})
+        print("Verträge: abgeschaltet (dms.contracts.enabled)")
+        return 0
+    sent = read_json(sent_path, [])
+    spec = {"today": today.isoformat(), "reminder_days": contracts.get("reminder_days") or [],
+            "notify_owner": contracts.get("notify_owner", True),
+            "notify_groups": contracts.get("notify_groups") or [],
+            "notify_addresses": contracts.get("notify_addresses") or [],
+            "fallback_group": conf.get("admin_group"), "url": conf.get("url") or "", "sent": sent}
+    try:
+        if not container_active():
+            raise JobError(f"{CONTAINER}.service nicht aktiv (systemctl --user -M {USER}@ status {CONTAINER})")
+        result = run_job(spec)
+    except (JobError, OSError, subprocess.SubprocessError) as e:
+        write_json(state_path, {"time": now, "ok": False, "enabled": True, "error": str(e)})
+        print(f"havora-dms contracts: {e}", file=sys.stderr)
+        return 1
+    # Verschickte Erinnerungen merken; vergangene Fristen fallen nach 30 Tagen heraus
+    write_json(sent_path, hc.prune_sent(set(sent) | set(result.pop("sent", [])), today))
+    ok = "error" not in result
+    write_json(state_path, {"time": now, "today": today.isoformat(), "ok": ok, "enabled": True, **result})
+    if not ok:
+        print(f"havora-dms contracts: {result['error']}", file=sys.stderr)
+        return 1
+    print(f"Verträge: {result['contracts']}, Kündigen bis gesetzt: {len(result['updated'])}, "
+          f"fortgeschrieben: {len(result['rolled'])}, Erinnerungen: {len(result['reminders'])}, "
+          f"Mailfehler: {len(result['mail_errors'])}, nicht auswertbar: {len(result['problems'])}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

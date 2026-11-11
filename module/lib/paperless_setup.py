@@ -18,6 +18,18 @@ Gesperrte AD-Konten (ADR 0034, A7/A8): Nutzer mit gleichem Nutzernamen
 Sitzungen gelöscht. Ausgabe "locked" nennt nur die, die dieser Lauf
 deaktiviert hat (bin/sync merkt sie sich), "revoked" Anzahlen je Nutzer.
 
+Vertragsablage (ab 0.8.0, Entscheidung 11.11.2026): Dokumenttyp „Vertrag“,
+Custom Fields der Laufzeit (Vertragsnummer, Vertragsbeginn, Laufzeitende,
+Kündigungsfrist, Verlängerung, Kündigen bis, Vertragsstatus) und die
+gespeicherte Ansicht „Verträge, Kündigen bis < 90 Tage“ (ohne Eigentümer,
+damit für alle sichtbar). havora-sign nutzt dieselben Felder und legt sie
+nicht selbst an; seine Signaturfelder bleiben bei ihm. Namen und
+Optionstexte sind die Schnittstelle (die Brücke von havora-sign und
+bin/contracts suchen Optionen über den Text, nicht über die ID). Fehlende
+Optionen werden ergänzt, vorhandene nie gelöscht. Option-IDs sind höchstens
+16 Zeichen lang (value_select ist varchar(16)); längere IDs (frühe Fassung
+von havora-sign) kann kein Dokument tragen und werden ersetzt.
+
 Rechte der Nutzergruppen: ansehen, hochladen, Metadaten bearbeiten, Notizen,
 gespeicherte Ansichten und Freigaben, aber keine Dokumente, Tags,
 Korrespondenten oder Notizen löschen (Belege bleiben; löschen dürfen nur
@@ -31,6 +43,7 @@ from django.contrib.auth.models import Group, Permission, User
 from django.contrib.sessions.models import Session
 from django.db import transaction
 from django.utils import timezone
+from documents.models import CustomField, DocumentType, SavedView, SavedViewFilterRule
 from paperless_mail.models import MailAccount, MailRule
 
 # Rechte (app_label, codename) der Nutzergruppen
@@ -52,6 +65,27 @@ ACCOUNT_NAME = "Belegpostfach (Havora)"
 RULE_NAME = "Belegpostfach: Anhänge übernehmen"
 # Name der Spamordner-Regel einer früheren Fassung (wird entfernt)
 RULE_SPAM_NAME = "Belegpostfach: Anhänge aus dem Spamordner (zur Prüfung)"
+
+
+# Vertragsablage: Name, Typ, Optionen (Text, ID ≤ 16 Zeichen)
+CONTRACT_TYPE = "Vertrag"
+STRING, DATE, SELECT = (CustomField.FieldDataType.STRING, CustomField.FieldDataType.DATE,
+                        CustomField.FieldDataType.SELECT)
+CONTRACT_FIELDS = [
+    ("Vertragsnummer", STRING, None),
+    ("Vertragsbeginn", DATE, None),
+    ("Laufzeitende", DATE, None),
+    ("Kündigungsfrist", SELECT, [("1 Monat", "1m"), ("1 Monat zum Monatsende", "1m-me"), ("3 Monate", "3m"),
+                                 ("3 Monate zum Monatsende", "3m-me"), ("3 Monate zum Quartalsende", "3m-qe"),
+                                 ("6 Monate", "6m"), ("6 Monate zum Monatsende", "6m-me"), ("12 Monate", "12m")]),
+    ("Verlängerung", SELECT, [("keine", "keine"), ("um 1 Monat", "um-1m"), ("um 12 Monate", "um-12m"),
+                              ("um 24 Monate", "um-24m"), ("unbefristet", "unbefristet")]),
+    ("Kündigen bis", DATE, None),
+    ("Vertragsstatus", SELECT, [("Entwurf", "entwurf"), ("Freigabe", "freigabe"), ("aktiv", "aktiv"),
+                                ("gekündigt", "gekuendigt"), ("beendet", "beendet")]),
+]
+CONTRACT_VIEW = "Verträge, Kündigen bis < 90 Tage"
+OPTION_ID_MAX = 16
 
 
 def permissions(pairs):
@@ -120,6 +154,69 @@ def ensure_mailbox(box):
     return changes or ["unverändert"]
 
 
+def select_options(field, wanted):
+    """Optionen abgleichen; Liste der Änderungen. Format {"id", "label"} (Paperless >= 2.15)."""
+    extra = dict(field.extra_data or {})
+    opts = [dict(o) if isinstance(o, dict) else {"id": str(o), "label": str(o)}
+            for o in extra.get("select_options") or []]
+    changes = []
+    ids = {o["id"] for o in opts}
+    by_label = {o["label"]: o for o in opts}
+    for label, option_id in wanted:
+        current = by_label.get(label)
+        if current is None:
+            if option_id in ids:
+                option_id = f"hv-{len(opts)}"
+            opts.append({"id": option_id, "label": label})
+            ids.add(option_id)
+            changes.append(f"Option {label} neu")
+        elif len(str(current["id"])) > OPTION_ID_MAX and option_id not in ids:
+            current["id"] = option_id
+            ids.add(option_id)
+            changes.append(f"Option {label}: ID gekürzt")
+    if changes or extra.get("select_options") != opts:
+        extra["select_options"] = opts
+        field.extra_data = extra
+        field.save(update_fields=["extra_data"])
+    return changes
+
+
+def ensure_contracts():
+    """Dokumenttyp, Felder und Ansicht der Vertragsablage; Ergebnis mit IDs."""
+    changes = []
+    doc_type, created = DocumentType.objects.get_or_create(name=CONTRACT_TYPE, defaults={"matching_algorithm": 0})
+    if created:
+        changes.append(f"Dokumenttyp {CONTRACT_TYPE} neu")
+    fields = {}
+    for name, kind, options in CONTRACT_FIELDS:
+        field, created = CustomField.objects.get_or_create(
+            name=name, defaults={"data_type": kind, "extra_data": {"select_options": []} if options else {}})
+        if field.data_type != kind:
+            changes.append(f"Feld {name}: Typ {field.data_type} statt {kind}, nicht verändert")
+            continue
+        if created:
+            changes.append(f"Feld {name} neu")
+        if options:
+            changes += [f"{name}: {c}" for c in select_options(field, options)]
+        fields[name] = field.id
+    view = SavedView.objects.filter(name=CONTRACT_VIEW, owner=None).first()
+    if view is None and "Kündigen bis" in fields:
+        deadline = fields["Kündigen bis"]
+        display = ["title", "correspondent"] + [f"custom_field_{fields[n]}" for n in
+                                                ("Vertragsnummer", "Laufzeitende", "Kündigen bis",
+                                                 "Vertragsstatus") if n in fields]
+        view = SavedView.objects.create(name=CONTRACT_VIEW, owner=None, sort_field=f"custom_field_{deadline}",
+                                        sort_reverse=False, display_fields=display)
+        # 4: Dokumenttyp ist; 42: Abfrage über Custom Fields (relative Daten
+        # wertet Paperless bei jedem Aufruf aus, „today“/„in 90 days“)
+        SavedViewFilterRule.objects.create(saved_view=view, rule_type=4, value=str(doc_type.id))
+        SavedViewFilterRule.objects.create(saved_view=view, rule_type=42,
+                                           value=json.dumps([deadline, "range", ["today", "in 90 days"]]))
+        changes.append("Ansicht neu")
+    return {"changes": changes or ["unverändert"], "document_type": doc_type.id, "fields": fields,
+            "view": view.id if view else None}
+
+
 def remove_mailbox():
     deleted, _ = MailAccount.objects.filter(name=ACCOUNT_NAME).delete()
     return ["Mailkonto entfernt"] if deleted else []
@@ -186,7 +283,7 @@ def reactivate(entries):
 def main():
     spec = json.load(sys.stdin)
     result = {"groups": {}, "mailbox": None, "missing_permissions": [], "locked": [], "revoked": {},
-              "reactivated": []}
+              "reactivated": [], "contracts": None}
     user_perms, missing = permissions(USER_PERMISSIONS)
     result["missing_permissions"] = missing
     all_perms = list(Permission.objects.all())
@@ -201,6 +298,7 @@ def main():
             result["mailbox"] = remove_mailbox()
         # Erst freigeben, dann sperren: Ein Nutzer, der zu einem anderen
         # gesperrten Konto passt (gleiche Mailadresse), bleibt so gesperrt
+        result["contracts"] = ensure_contracts()
         result["reactivated"] = reactivate(spec.get("reactivate") or [])
         result["locked"], result["revoked"] = lock_disabled(spec.get("disabled_accounts") or [])
     print(json.dumps(result, ensure_ascii=False))

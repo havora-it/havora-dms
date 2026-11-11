@@ -78,7 +78,8 @@ secrets:
 runtime_secrets: [dms_mailbox]
 healthchecks: [havora-dms-paperless, havora-dms-tika, havora-dms-gotenberg]
 # Dienste in havora status: Dokumentenarchiv (Container, Anmeldung per SSO,
-# Abgleich), Dokumentenarchiv Eingang (Eingangsordner, Postfach)
+# Abgleich), Dokumentenarchiv Eingang (Eingangsordner, Postfach),
+# Dokumentenarchiv Verträge (letzter Lauf von havora contracts, Mailfehler)
 status_checks:
   - run: bin/status
 # Mail (Benachrichtigungen aus Workflows, Teilen per Mail): ohne havora-mail
@@ -126,7 +127,8 @@ files:
     reload: [havora-proxy-reload.service]
   # Abgleich (bin/sync, havora-dms-sync.timer, root): AD-Gruppen,
   # Dienstpostfach mit Geräte-Passwort, Gruppen und Mailkonto in Paperless.
-  # Ohne Secrets; Neustart des Timers stößt ihn nach 1 min an
+  # Ohne Secrets; Neustart des Timers stößt ihn nach 1 min an. Abschnitt
+  # contracts liest bin/contracts (havora-dms-contracts.timer, täglich)
   - template: sync.json.j2
     dest: /etc/havora/dms-sync.json
     reload: [havora-dms-sync.timer]
@@ -150,3 +152,6 @@ enable:
   # diese Unit (hv-dms und hv-proxy gibt es erst dann)
   - havora-dms-rundir.service
   - havora-dms-sync.timer
+  # Fristen der Verträge (bin/contracts, täglich 06:30, root); mit
+  # dms.contracts.enabled false läuft er und tut nichts
+  - havora-dms-contracts.timer

@@ -33,14 +33,17 @@ DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-dms_*.deb >/dev/null
 for f in module.yaml schema.json crowdsec/hub.txt quadlet/havora-dms-paperless.container \
 	quadlet/havora-dms-tika.container quadlet/havora-dms-gotenberg.container templates/paperless.env.j2 \
-	templates/proxy.caddy.j2 templates/acquis.yaml.j2 templates/sync.json.j2 lib/paperless_setup.py; do
+	templates/proxy.caddy.j2 templates/acquis.yaml.j2 templates/sync.json.j2 lib/paperless_setup.py \
+	lib/contracts_job.py lib/havora_contracts.py; do
 	test -f "/usr/share/havora/modules/dms/$f"
 done
-for f in status sync branding; do
+for f in status sync branding contracts; do
 	test -x "/usr/share/havora/modules/dms/bin/$f"
 done
 test -f /usr/lib/systemd/system/havora-dms-sync.service
 test -f /usr/lib/systemd/system/havora-dms-sync.timer
+test -f /usr/lib/systemd/system/havora-dms-contracts.service
+test -f /usr/lib/systemd/system/havora-dms-contracts.timer
 # Verzeichnis des Sockets (ab 0.6.0): Unit und tmpfiles-Zeile
 test -f /usr/lib/systemd/system/havora-dms-rundir.service
 grep -qx 'd /run/havora-proxy/dms 0750 hv-dms hv-proxy -' /usr/lib/tmpfiles.d/havora-dms.conf

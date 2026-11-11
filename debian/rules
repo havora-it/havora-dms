@@ -6,3 +6,4 @@
 override_dh_installsystemd:
 	dh_installsystemd --name=havora-dms-rundir --no-enable --no-start --no-stop-on-upgrade
 	dh_installsystemd --name=havora-dms-sync --no-enable --no-start --no-stop-on-upgrade
+	dh_installsystemd --name=havora-dms-contracts --no-enable --no-start --no-stop-on-upgrade

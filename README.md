@@ -27,7 +27,9 @@ Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `hav
 | Abgleich (Timer alle 15 min, root; gescheiterte Läufe nach 1, 2, 4, 8, 15 min erneut, ab 0.6.1): AD-Gruppen, Belegpostfach, Rechte in Paperless, gesperrte AD-Konten | `/etc/havora/dms-sync.json`, `havora-dms-sync.timer` |
 | Erfassung für CrowdSec (Parser `andreasbrett/paperless-ngx-logs`) | `/etc/crowdsec/acquis.d/havora-dms.yaml` |
 | Quadlets | `havora-dms-paperless.container`; mit `dms.office.enabled` dazu `havora-dms-tika`, `havora-dms-gotenberg` |
-| Dienste in `havora status`: „Dokumentenarchiv“, „Dokumentenarchiv Eingang“ | `module/bin/status` |
+| Vertragsablage (ab 0.8.0): Dokumenttyp „Vertrag“, Felder der Laufzeit, Ansicht „Verträge, Kündigen bis < 90 Tage“ | Abgleich (`lib/paperless_setup.py`) |
+| Fristen der Verträge (`havora contracts`, täglich 06:30, root): Kündigen bis, Verlängerung, Erinnerung per Mail | `havora-dms-contracts.timer`, `module/bin/contracts` |
+| Dienste in `havora status`: „Dokumentenarchiv“, „Dokumentenarchiv Eingang“, „Dokumentenarchiv Verträge“ | `module/bin/status` |
 
 ## Antwortdatei
 
@@ -43,6 +45,12 @@ dms:
   office: {enabled: false}           # Tika und Gotenberg: Office-Dateien und Mails als PDF, ~1 GB RAM
   workers: {tasks: 1, threads: 2}    # gleichzeitige Dokumente, Threads der OCR
   trash_days: 30                     # Papierkorb, danach endgültig gelöscht (Snapshots/Backup bleiben)
+  contracts:                         # Fristen der Verträge (havora contracts, ab 0.8.0)
+    enabled: true                    # aus: Felder bleiben, nichts wird berechnet oder verschickt
+    reminder_days: [60, 30, 7]       # Erinnerung so viele Tage vor „Kündigen bis“; [] = keine
+    notify_owner: true               # Eigentümer des Vertragsdokuments (Mailadresse aus dem SSO)
+    notify_groups: []                # zusätzlich alle Mitglieder dieser Gruppen (AD, in Paperless bei der Anmeldung übernommen)
+    notify_addresses: []             # zusätzliche Mailadressen
 ```
 
 Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
@@ -67,6 +75,37 @@ Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
   - Das Geräte-Passwort liegt nur unter `/var/lib/havora/secrets/dms_mailbox.json` (0600 root, verschlüsseltes Dataset `<pool>/hv/havora`; abgelegt nur, wenn es eingehängt ist) und in der Datenbank von Paperless. Weist Stalwart es ab (z. B. im Webmailer gelöscht), legt der nächste Abgleich ein neues an. In `module.yaml` als `runtime_secrets: [dms_mailbox]` deklariert (ab 0.5.1, havora-core >= 0.89.0): `havora module purge dms` löscht es mit, `havora status` meldet es nicht als verwaist.
   - Ein Lieferant, ein Scanner mit „Scan to Mail“ oder Mitarbeitende leiten Belege an `belege@<domain>` weiter.
 - **Hochladen** in der Oberfläche (Ziehen und Ablegen) oder über die API.
+
+## Verträge (ab 0.8.0)
+
+Vertragsverwaltung im Basispaket (Entscheidung Thorsten 11.11.2026, Recherche `recherche-vertragsmanagement.md` 2.2/4.2 Teil 1). havora-sign (Documenso) legt unterschriebene Verträge hier ab und nutzt dieselben Felder; es legt sie nicht selbst an. Seine Signaturfelder (Signaturstatus, Unterzeichnet am, Unterzeichner, Signatur-Vorgang, Vorlage/Fassung, Prüfprotokoll) bleiben bei havora-sign.
+
+**Ablage** (Abgleich, idempotent; fehlende Optionen werden ergänzt, vorhandene nie gelöscht):
+
+| Name | Typ | Optionen |
+|---|---|---|
+| Dokumenttyp „Vertrag“ | – | – |
+| Vertragsnummer | Text | – |
+| Vertragsbeginn | Datum | – |
+| Laufzeitende | Datum | – |
+| Kündigungsfrist | Auswahl | 1 Monat, 1 Monat zum Monatsende, 3 Monate, 3 Monate zum Monatsende, 3 Monate zum Quartalsende, 6 Monate, 6 Monate zum Monatsende, 12 Monate |
+| Verlängerung | Auswahl | keine, um 1 Monat, um 12 Monate, um 24 Monate, unbefristet |
+| Kündigen bis | Datum (berechnet) | – |
+| Vertragsstatus | Auswahl | Entwurf, Freigabe, aktiv, gekündigt, beendet |
+| Ansicht „Verträge, Kündigen bis < 90 Tage“ | Typ Vertrag, Kündigen bis zwischen heute und in 90 Tagen (relativ, wertet Paperless bei jedem Aufruf aus), sortiert nach Kündigen bis | ohne Eigentümer: für alle sichtbar |
+
+Schnittstelle sind Namen und Optionstexte: Die Brücke von havora-sign und `havora contracts` suchen Optionen über den Text. Optionen im Format `{"id", "label"}`, IDs höchstens 16 Zeichen (Paperless speichert den Wert in `value_select`, `varchar(16)`); längere IDs einer frühen Fassung von havora-sign kann kein Dokument tragen, der Abgleich ersetzt sie. Weitere Optionen (z. B. „2 Wochen“, „um 6 Monate“) dürfen Nutzer in Paperless ergänzen; `havora contracts` versteht `N Monat(e)`/`N Woche(n)` mit „zum Monatsende“/„zum Quartalsende“ und `um N Monat(e)`. Die Ansicht legt jeder Nutzer bei Bedarf selbst aufs Dashboard (Paperless speichert das je Nutzer).
+
+**`havora contracts`** (`havora-dms-contracts.timer`, täglich 06:30, root; von Hand `systemctl start havora-dms-contracts.service`): `bin/contracts` führt `lib/contracts_job.py` per `podman exec` im Container mit Django aus, wie der Abgleich. Je Dokument vom Typ „Vertrag“ (nur Hauptdokumente):
+
+1. **Fortschreiben:** Verlängerung „um N Monate“, Laufzeitende vor heute und Status aktiv oder leer → Laufzeitende um N Monate weiter, so oft wie nötig; die früheren Enden stehen als Notiz am Dokument („Bisheriges Laufzeitende: …“).
+2. **Kündigen bis** = Laufzeitende minus Frist: gleicher Tag N Monate früher, fehlender Tag → Monatsletzter; endet die Laufzeit am Monatsletzten, ist auch der Stichtag ein Monatsletzter (3 Monate zum 30.06. → 31.03.). „zum Monatsende“/„zum Quartalsende“: Die Kündigung muss zu einem Monats- bzw. Quartalsende wirken, das nicht nach dem Laufzeitende liegt (Laufzeitende 15.11., 3 Monate zum Quartalsende → wirkt zum 30.09., kündigen bis 30.06.). Fehlen Laufzeitende oder Frist, bleibt ein von Hand eingetragenes „Kündigen bis“ stehen (und erinnert); sonst überschreibt der Timer es.
+3. **Unbefristet:** Bis zum Laufzeitende wie oben; danach läuft der Vertrag auf unbestimmte Zeit und ist jederzeit mit der Frist kündbar: „Kündigen bis“ wird geleert (einmal Notiz), keine Erinnerung.
+4. **Erinnerung** per Mail, sobald eine Stufe aus `reminder_days` erreicht ist (je Frist und Stufe einmal; ist beim ersten Lauf schon eine spätere Stufe erreicht, nur eine Mail). Empfänger: Eigentümer des Dokuments, Mitglieder von `notify_groups`, `notify_addresses`; ohne jeden Empfänger die Mitglieder von `dms.access.admin_group`. Versand über die SMTP-Einstellungen von Paperless (Konto des Moduls, ohne havora-mail über `smtp`). Status gekündigt, beendet, Entwurf oder Freigabe: weder fortschreiben noch erinnern. Gescheiterte Mails versucht der nächste Lauf erneut.
+
+Warum eigener Versand statt Paperless-Workflow „Scheduled“ (geprüft am Code von 3.4.1, `documents/tasks.py: check_scheduled_workflows`): Ein nicht wiederkehrender Workflow läuft je Dokument nur einmal (`WorkflowRun`), nach dem Fortschreiben gäbe es für die nächste Periode keine Erinnerung mehr; ein wiederkehrender erinnert stur alle N Tage. Die Mail-Aktion kennt nur feste Empfänger (`to`, kein Platzhalter für den Eigentümer), und neu erfasste Verträge mit Frist in der Vergangenheit (bis 365 Tage) lösten sofort aus. Der eigene Lauf merkt sich verschickte Erinnerungen je Dokument, Frist und Stufe (`/var/lib/havora-dms/contracts-sent.json`).
+
+**Keine Rechtsberatung:** Die Fristberechnung ist eine Hilfe aus den eingetragenen Angaben. Maßgeblich sind der Vertrag und der Zugang der Kündigung beim Vertragspartner; Sonderregeln (z. B. Verbraucherverträge, Feiertage, Zugang am Wochenende) bildet sie nicht ab. Der Hinweis steht auch in jeder Erinnerung.
 
 ## Ablage, Aufbewahrung, Export
 
@@ -99,6 +138,7 @@ Nur, was Paperless per Einstellung erlaubt, ohne Patch: `PAPERLESS_APP_TITLE` (`
 
 - **Dokumentenarchiv:** Container aktiv, Anmeldeseite (über den Unix-Socket) nur mit Anmeldung über Authelia (kein Passwortfeld), letzter Abgleich erfolgreich und jünger als 2 Stunden.
 - **Dokumentenarchiv Eingang:** Dateien, die seit über 30 Minuten im Eingangsordner liegen (nicht übernommen) → WARN mit Namen; Stand des Belegpostfachs.
+- **Dokumentenarchiv Verträge:** letzter Lauf von `havora contracts` erfolgreich und jünger als 26 Stunden, keine gescheiterten Erinnerungen (kein SMTP, kein Empfänger, Mailserver) → sonst WARN; nicht auswertbare Optionen im Text. Metriken `contracts`, `upcoming` (Fristen in den nächsten 90 Tagen). Abgeschaltet: OK.
 
 ## Speicher (gemessen)
 
@@ -117,6 +157,8 @@ tests/vm/run-e2e.sh <ziel> [--keep]        # als root auf dem Proxmox der Sandbo
 Folgeaufgaben:
 - **Freigabe des Belegpostfachs für `havora-dms-belege` (havora-mail):** havora-mail kennt bisher nur Gruppen mit `mail` als gemeinsame Postfächer (Gruppenkonto, „Shared Folders/<gruppe>“). Das Belegpostfach ist ein Nutzerkonto, weil Paperless sich per IMAP mit Geräte-Passwort anmelden muss; ein Gruppenkonto kann das nicht. Nötig ist eine Freigabe eines Postfachs für eine AD-Gruppe (JMAP `shareWith` am Mailbox-Objekt, wie beim Firmenadressbuch) über eine Schnittstelle von havora-mail (z. B. `mail_shares` im Modulvertrag oder `havora-mail share`). Bis dahin bindet ein Verantwortlicher das Postfach mit einem eigenen Geräte-Passwort für `belege@` ein (`havora-mail device-password belege@<domain>`).
 - **Scanner per SMB („Scan to Folder“):** eigenes Modul havora-files (Freigabe `scan`, Entscheidung 2026-11-02), nicht hier; Geräte nur mit SMB1 schicken an `belege@<domain>`.
+
+- **`havora contracts` als Unterbefehl der CLI:** havora-core kennt keine Befehle aus Modulen; bis dahin `systemctl start havora-dms-contracts.service` bzw. `/usr/share/havora/modules/dms/bin/contracts`. Optional ein ICS-Feed der Fristen für den Kalender (Recherche 4.2).
 
 Weiter offen (ADR 0029): Eingang aus einer OpenCloud-Freigabe, Geräte-Passwort nur für IMAP, logische Sicherung (Export) als Timer, Prüfsummen der Originale.
 

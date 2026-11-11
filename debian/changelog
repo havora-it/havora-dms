@@ -1,3 +1,28 @@
+havora-dms (0.8.0) unstable; urgency=medium
+
+  * Vertragsablage (Entscheidung 11.11.2026): Der Abgleich legt den
+    Dokumenttyp „Vertrag“, die Felder Vertragsnummer, Vertragsbeginn,
+    Laufzeitende, Kündigungsfrist, Verlängerung, Kündigen bis und
+    Vertragsstatus sowie eine gespeicherte Ansicht der Kündigungsfristen
+    in den nächsten 90 Tagen an
+    (idempotent, Optionen {id, label}, IDs höchstens 16 Zeichen wegen
+    value_select). havora-sign nutzt dieselben Felder und legt sie nicht
+    mehr selbst an.
+  * havora contracts (havora-dms-contracts.timer, täglich 06:30, root):
+    Kündigen bis aus Laufzeitende und Frist (auch zum Monats- und
+    Quartalsende), Laufzeitende bei automatischer Verlängerung
+    fortschreiben (altes Datum als Notiz), unbefristet nach Laufzeitende
+    ohne Stichtag, Erinnerung per Mail (dms.contracts.reminder_days,
+    Standard 60, 30 und 7 Tagen vor der Frist) an Eigentümer, Gruppen und
+    Adressen über die SMTP-Einstellungen von Paperless. Hilfe, keine
+    Rechtsberatung.
+  * Antwortdatei: dms.contracts (enabled, reminder_days, notify_owner,
+    notify_groups, notify_addresses).
+  * havora status: Dienst „Dokumentenarchiv Verträge“ (letzter Lauf,
+    Fehler, gescheiterte Erinnerungen).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Wed, 11 Nov 2026 12:00:00 +0100
+
 havora-dms (0.7.0) unstable; urgency=medium
 
   * Erreichbarkeit nach ADR 0042: exposure dms.web (dms.<domain>) statt

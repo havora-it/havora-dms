@@ -12,6 +12,10 @@ Anmeldeseite (über den Unix-Socket /run/havora-proxy/dms/paperless.sock, ab
 Authelia an
 (Formular an den OIDC-Anbieter authelia, kein Passwortfeld), letzter
 Abgleich erfolgreich und nicht älter als 2 Stunden.
+Dokumentenarchiv Verträge (ab 0.8.0): letzter Lauf von havora contracts
+(havora-dms-contracts.timer, täglich) erfolgreich und nicht älter als 26
+Stunden, keine gescheiterten Erinnerungen; Metriken: Verträge, Fristen in den
+nächsten 90 Tagen. Abgeschaltet (dms.contracts.enabled false): OK.
 Dokumentenarchiv Eingang: Dateien, die seit mehr als 30 Minuten im
 Eingangsordner liegen (Paperless hat sie nicht übernommen: Format,
 Fehler), und der Stand des Belegpostfachs aus dem Abgleich.
@@ -44,6 +48,8 @@ USER = "hv-dms"
 SYNC_MAX_AGE = 2 * 3600
 SYNC_CONFIG = os.environ.get("HAVORA_DMS_SYNC_CONFIG", "/etc/havora/dms-sync.json")
 STUCK_AFTER = 30 * 60
+# Timer täglich mit bis zu 20 min Versatz; nach 26 h fehlt ein Lauf
+CONTRACTS_MAX_AGE = 26 * 3600
 
 
 def now():
@@ -252,6 +258,43 @@ def intake(state, conf=None):
     return worst, metrics, "; ".join(parts)
 
 
+def read_contracts():
+    try:
+        with open(os.path.join(STATE_DIR, "contracts.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        return {"ok": False, "enabled": True, "error": f"contracts.json nicht lesbar ({e})"}
+
+
+def contracts(state):
+    """(Zustand, Metriken, Text) der Fristen der Verträge."""
+    unit = "systemctl status havora-dms-contracts.service"
+    if state is None:
+        return OK, "", "noch kein Lauf von havora contracts (täglich 06:30; " + unit + ")"
+    if state.get("enabled") is False:
+        return OK, "", "Fristen der Verträge abgeschaltet (dms.contracts.enabled)"
+    if not state.get("ok"):
+        return WARN, "", f"Fristen der Verträge: Lauf gescheitert: {state.get('error', '?')} (journalctl -u havora-dms-contracts.service)"
+    metrics = f"contracts={int(state.get('contracts') or 0)}|upcoming={int(state.get('upcoming') or 0)}"
+    if (age(state.get("time")) or 0) > CONTRACTS_MAX_AGE:
+        return WARN, metrics, f"letzter Lauf von havora contracts {state.get('time')} (älter als 26 h, Timer havora-dms-contracts.timer?)"
+    parts, worst = [], OK
+    errors = state.get("mail_errors") or []
+    if errors:
+        worst = WARN
+        shown = "; ".join(f"Dokument {e.get('document')}: {e.get('error')}" for e in errors[:3])
+        parts.append(f"{len(errors)} Erinnerung(en) nicht verschickt ({shown})")
+    problems = state.get("problems") or []
+    if problems:
+        shown = "; ".join(f"Dokument {p.get('document')}: {p.get('problem')}" for p in problems[:3])
+        parts.append(f"nicht auswertbar: {shown}")
+    parts.append(f"{int(state.get('contracts') or 0)} Verträge, {int(state.get('upcoming') or 0)} mit Kündigungsfrist "
+                 f"in den nächsten 90 Tagen, Erinnerungen heute: {len(state.get('reminders') or [])}")
+    return worst, metrics, "; ".join(parts)
+
+
 def main():
     try:
         state = read_state()
@@ -261,6 +304,8 @@ def main():
     line(s, "Dokumentenarchiv", "", text)
     s, metrics, text = intake(state, read_sync_config())
     line(s, "Dokumentenarchiv Eingang", metrics, text)
+    s, metrics, text = contracts(read_contracts())
+    line(s, "Dokumentenarchiv Verträge", metrics, text)
 
 
 if __name__ == "__main__":
