@@ -569,12 +569,67 @@ def step_calendar_locked(owner):
     print(f"OK Feed nach Sperre von {owner}: 404")
 
 
+REMINDER_SETUP = r"""
+import datetime, json
+from django.contrib.auth.models import Group
+from guardian.shortcuts import assign_perm
+from documents.models import CustomField, CustomFieldInstance, Document
+doc = Document.objects.filter(title="E2E Vertrag; Strom, Büro").first()
+assign_perm("change_document", Group.objects.get(name=GROUP), doc)
+assign_perm("view_document", Group.objects.get(name=GROUP), doc)
+today = datetime.date.today()
+f = {n: CustomField.objects.get(name=n) for n in ("Laufzeitende", "Gewährleistung/Garantie bis")}
+CustomFieldInstance.objects.update_or_create(document=doc, field=f["Laufzeitende"], defaults={"value_date": today + datetime.timedelta(days=95)})
+other = Document.objects.exclude(id=doc.id).order_by("id").first()
+CustomFieldInstance.objects.update_or_create(document=other, field=f["Gewährleistung/Garantie bis"], defaults={"value_date": today + datetime.timedelta(days=5)})
+print(json.dumps({"contract": doc.id, "warranty": other.id}))
+"""
+
+
+def step_reminders(group, member):
+    """Erinnerung an Eigentümer und Gruppe mit Bearbeitungsrecht (je Nutzer eine Mail), Gewährleistung."""
+    done = paperless("python3", "manage.py", "shell", "-v", "0", "-c", REMINDER_SETUP.replace("GROUP", repr(group)))
+    if done.returncode != 0:
+        fail(f"Vorbereitung: {done.stderr.decode()[-300:]}")
+    ids = json.loads(done.stdout.decode().strip().splitlines()[-1])
+    subprocess.run(["systemctl", "start", "havora-dms-contracts.service"], check=False, timeout=1800)
+    state = json.loads(Path("/var/lib/havora-dms/contracts.json").read_text())
+    if state.get("mail_errors"):
+        fail(f"Mailfehler: {state['mail_errors'][:3]}")
+    rem = {r["document"]: r for r in state.get("reminders") or []}
+    c = rem.get(ids["contract"])
+    if not c or c.get("mails", 0) < 2:
+        fail(f"Vertrag {ids['contract']}: Erinnerung {c} (erwartet ≥ 2 Einzelmails: Eigentümer + {group})")
+    print(f"OK Vertrag: {c['mails']} Einzelmails (Eigentümer und Gruppe {group})")
+    w = rem.get(ids["warranty"])
+    if not w or state.get("warranties", 0) < 1:
+        fail(f"Gewährleistung {ids['warranty']}: keine Erinnerung ({state.get('warranties')})")
+    print(f"OK Gewährleistung: Erinnerung verschickt ({w['mails']} Mail(s))")
+    tokens = json.loads(Path("/var/lib/havora-dms/calendar-tokens.json").read_text())
+    if member not in tokens:
+        fail(f"kein Kalender-Token für {member} beim Versand angelegt")
+    print(f"OK Kalender-Token für {member} beim Versand angelegt")
+    sent = json.loads(Path("/var/lib/havora-dms/contracts-sent.json").read_text())
+    if not any(k.endswith(f":{member}") for k in sent) or not any(k.startswith(f"w{ids['warranty']}:") for k in sent):
+        fail("Versandstand je Empfänger bzw. Gewährleistung fehlt")
+    subprocess.run(["systemctl", "start", "havora-dms-contracts.service"], check=False, timeout=1800)
+    again = json.loads(Path("/var/lib/havora-dms/contracts.json").read_text())
+    if again.get("reminders"):
+        fail(f"zweiter Lauf verschickt erneut: {again['reminders']}")
+    print("OK zweiter Lauf: keine doppelten Mails")
+    subprocess.run(["systemctl", "start", "havora-dms-calendar.service"], check=True, timeout=600)
+    feed = Path("/run/havora-proxy/dms-calendar") / f"{tokens[member]['token']}.ics"
+    if "Gewährleistung endet" not in feed.read_text():
+        fail("Termin Gewährleistung fehlt im Feed")
+    print("OK Feed mit Termin „Gewährleistung endet“")
+
+
 def main():
     steps = {"sso": step_sso, "denied": step_denied, "password-login": step_password_login,
              "consume": step_consume, "search": step_search, "mail": step_mail,
              "admin-extern": step_admin_extern, "bruteforce": step_bruteforce, "spam-left": step_spam_left, "spam-read": step_spam_read,
              "calendar": step_calendar, "calendar-extern": step_calendar_extern,
-             "calendar-locked": step_calendar_locked}
+             "calendar-locked": step_calendar_locked, "reminders": step_reminders}
     if len(sys.argv) < 2 or sys.argv[1] not in steps:
         print(__doc__.strip(), file=sys.stderr)
         sys.exit(2)
