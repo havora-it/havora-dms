@@ -14,7 +14,8 @@ havora-dms (0.8.0) unstable; urgency=medium
     fortschreiben (altes Datum als Notiz), unbefristet nach Laufzeitende
     ohne Stichtag, Erinnerung per Mail (dms.contracts.reminder_days,
     Standard 60, 30 und 7 Tagen vor der Frist) an Eigentümer, Gruppen und
-    Adressen über die SMTP-Einstellungen von Paperless. Hilfe, keine Rechtsberatung.
+    Adressen über die SMTP-Einstellungen von Paperless. Hilfe, keine
+    Rechtsberatung.
   * Antwortdatei: dms.contracts (enabled, reminder_days, notify_owner,
     notify_groups, notify_addresses).
   * havora status: Dienst „Dokumentenarchiv Verträge“ (letzter Lauf,
