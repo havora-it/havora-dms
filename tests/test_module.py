@@ -309,7 +309,7 @@ def test_exposure_declaration():
     assert web.get("default", "internal") == "internal" and web["needs"] == ["identity.sso"]
     for key in ("label", "reason", "if_internal"):
         assert web[key]["de"] and web[key]["en"]
-    assert [(p["path"], p["zone"]) for p in web["paths"]] == [("/admin", "internal"), ("/havora-calendar", "internal")]
+    assert web["paths"] == [{"path": "/admin", "zone": "internal", "reason": web["paths"][0]["reason"]}]
 
 
 def test_module_lint_with_core():

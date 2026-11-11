@@ -256,8 +256,65 @@ def test_units_and_proxy():
     assert "d /run/havora-proxy/dms-calendar 0710 root hv-proxy -" in (ROOT / "share/tmpfiles/havora-dms.conf").read_text()
     caddy = (MODULE / "templates/proxy.caddy.j2").read_text()
     block = caddy[caddy.index("@dms_calendar path"):caddy.index("@dms_admin path")]
-    assert "import havora-only-internal" in block and "log_skip" in block
+    # Sichtbarkeit wie dms.web (Site-Import), kein eigenes only-internal
+    assert "import havora-only-internal" not in block and "log_skip" in block
+    assert "path: /havora-calendar" not in (MODULE / "module.yaml").read_text()
     assert "root * /run/havora-proxy/dms-calendar" in block and "file_server" in block and "browse" not in block
     schema = json.loads((MODULE / "schema.json").read_text())
     props_ = schema["properties"]["dms"]["properties"]["contracts"]["properties"]
     assert props_["ics"]["default"] is True and props_["ics_term_end"]["default"] is False
+
+
+# --- Kalender-Adresse in Erinnerungsmails (havora contracts) ----------------
+def test_plan_mails():
+    import havora_contracts as hc
+    tokens = {"anna": "A" * 43}
+    counter = iter(["B" * 43, "C" * 43])
+    mails = hc.plan_mails([("bernd", "Bernd@muster.de"), ("anna", "anna@muster.de"), ("bernd", "bernd@muster.de"),
+                           ("leer", "")],
+                          ["buchhaltung@muster.de", "ANNA@muster.de"], tokens,
+                          "https://dms.muster.de/havora-calendar/", lambda: next(counter))
+    assert mails == [
+        {"to": ["anna@muster.de"], "user": "anna", "calendar": f"https://dms.muster.de/havora-calendar/{'A' * 43}.ics"},
+        {"to": ["bernd@muster.de"], "user": "bernd", "calendar": f"https://dms.muster.de/havora-calendar/{'B' * 43}.ics"},
+        {"to": ["buchhaltung@muster.de"], "user": None, "calendar": None}]
+    assert tokens == {"anna": "A" * 43, "bernd": "B" * 43}
+    # Feed aus: keine Adresse, kein Token
+    off = hc.plan_mails([("carl", "c@x.de")], [], {}, "", lambda: 1 / 0)
+    assert off == [{"to": ["c@x.de"], "user": "carl", "calendar": None}]
+    job = (MODULE / "lib/contracts_job.py").read_text()
+    assert "plan_mails" in job and 'to=mail["to"]' in job and "mail[\"calendar\"]" in job
+
+
+def test_contracts_passes_and_stores_tokens(tmp_path):
+    fake = tmp_path / "exec"
+    fake.write_text(FAKE_EXEC)
+    fake.chmod(0o755)
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "calendar-tokens.json").write_text(json.dumps({"anna": {"token": "A" * 43, "created": "x"}}))
+    new = hcal.new_token()
+    (tmp_path / "result.json").write_text(json.dumps({
+        "contracts": 1, "updated": [], "rolled": [], "open_ended": [], "problems": [], "reminders": [],
+        "mail_errors": [], "sent": [], "upcoming": 0, "tokens": {"bernd": new, "anna": "Z" * 43}}))
+    conf = tmp_path / "sync.json"
+    conf.write_text(json.dumps({"url": "https://dms.muster.de", "admin_group": "a",
+                                "contracts": {"enabled": True, "reminder_days": [7], "ics": True}}))
+    env = dict(os.environ, HAVORA_DMS_EXEC=str(fake), HAVORA_DMS_STATE=str(state), LOG=str(tmp_path / "log"),
+               SPEC=str(tmp_path / "spec.json"), RESULT=str(tmp_path / "result.json"))
+    done = subprocess.run([sys.executable, str(MODULE / "bin/contracts"), "--config", str(conf)],
+                          capture_output=True, text=True, env=env)
+    assert done.returncode == 0, done.stderr
+    spec = json.loads((tmp_path / "spec.json").read_text())
+    assert spec["calendar"] == {"base": "https://dms.muster.de/havora-calendar/", "tokens": {"anna": "A" * 43}}
+    tokens = json.loads((state / "calendar-tokens.json").read_text())
+    assert tokens["anna"]["token"] == "A" * 43 and tokens["bernd"]["token"] == new
+    assert oct((state / "calendar-tokens.json").stat().st_mode & 0o777) == "0o600"
+    assert new not in done.stdout + done.stderr + (state / "contracts.json").read_text()
+    # ics aus: keine Kalender-Angaben an den Lauf
+    data = json.loads(conf.read_text())
+    data["contracts"]["ics"] = False
+    conf.write_text(json.dumps(data))
+    subprocess.run([sys.executable, str(MODULE / "bin/contracts"), "--config", str(conf)], env=env, check=True,
+                   capture_output=True)
+    assert "calendar" not in json.loads((tmp_path / "spec.json").read_text())

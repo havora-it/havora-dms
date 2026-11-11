@@ -33,12 +33,12 @@
 		}
 	}
 	# Kalender-Feed der Vertragsfristen (bin/calendar, ab 0.9.0): statische
-	# Dateien je Nutzer, das persönliche Token ist der Dateiname. Immer
-	# intern, ohne Zugriffsprotokoll (Token im Pfad); 4xx protokolliert
-	# Caddy nur auf Stufe DEBUG. Andere Namen als Token: 404
+	# Dateien je Nutzer, das persönliche Token ist der Dateiname. Sichtbar
+	# wie dms.web (Entscheidung Thorsten 11.11.2026: der Kalender folgt dem
+	# Archiv; öffentlich nur mit Token), ohne Zugriffsprotokoll (Token im
+	# Pfad); 4xx protokolliert Caddy nur auf Stufe DEBUG. Andere Namen: 404
 	@dms_calendar path /havora-calendar/*
 	handle @dms_calendar {
-		import havora-only-internal
 		log_skip
 		@dms_calendar_token path_regexp ^/havora-calendar/[A-Za-z0-9_-]+\.ics$
 		handle @dms_calendar_token {

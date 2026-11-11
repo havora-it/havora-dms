@@ -159,7 +159,7 @@ check "Volltextsuche als e2e-bert findet das Kennwort (von außen)" dms_ext sear
 check "Mail mit PDF-Anhang an belege@$domain landet in Paperless" dms_ext mail Kirschkuchen
 check "Volltextsuche als e2e-anna findet den Mail-Anhang" dms_ext search e2e-anna Kirschkuchen
 check "Kalender-Feed: Vertrag von e2e-anna, Rechte, 404, kein Token im Journal, Sperren" dms_loc calendar Bananenkiste e2e-anna e2e-bert
-check "Kalender-Feed von außen 403" dms_ext calendar-extern e2e-anna
+check "Kalender-Feed von außen wie dms.web (public: 200)" dms_ext calendar-extern e2e-anna
 check "Mail bleibt im Postfach, markiert (IMAP-Schlüsselwort havora-dms)" sut "python3 - <<'PY'
 import imaplib, json, ssl
 box = json.load(open('/etc/havora/dms-sync.json'))['mailbox']

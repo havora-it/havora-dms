@@ -50,15 +50,12 @@ exposure:
     if_internal:
       de: Paperless nur im Büro bzw. über VPN.
       en: Paperless only in the office or via VPN.
+    # /havora-calendar (Kalender-Feed, ab 0.9.0, Token in der Adresse) folgt
+    # dieser Einstellung (Entscheidung Thorsten 11.11.2026)
     paths:
       - path: /admin
         zone: internal
         reason: {de: Verwaltung von Django, en: Django administration}
-      # Kalender-Feed der Vertragsfristen (ab 0.9.0, bin/calendar):
-      # persönliches Token im Pfad, ohne SSO; daher immer intern
-      - path: /havora-calendar
-        zone: internal
-        reason: {de: Kalender-Feed der Vertragsfristen (Token in der Adresse), en: Contract deadline calendar feed (token in URL)}
 oidc_clients:
   # Secret oidc_dms; Callback von django-allauth (Anbieter-ID authelia)
   - id: dms

@@ -28,6 +28,7 @@ from pathlib import Path
 # Rechenregeln (lib/havora_contracts.py): Aufräumen der gemerkten Erinnerungen
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import havora_contracts as hc  # noqa: E402
+import havora_calendar as hcal  # noqa: E402
 
 CONFIG = Path("/etc/havora/dms-sync.json")
 STATE_DIR = Path(os.environ.get("HAVORA_DMS_STATE", "/var/lib/havora-dms"))
@@ -111,6 +112,13 @@ def main(argv):
             "notify_groups": contracts.get("notify_groups") or [],
             "notify_addresses": contracts.get("notify_addresses") or [],
             "fallback_group": conf.get("admin_group"), "url": conf.get("url") or "", "sent": sent}
+    # Persönliche Kalender-Adresse in Erinnerungen an einzelne Nutzer (dms.contracts.ics)
+    tokens_path = STATE_DIR / "calendar-tokens.json"
+    tokens = {u: e for u, e in read_json(tokens_path, {}).items()
+              if isinstance(e, dict) and hcal.token_ok(e.get("token"))}
+    if contracts.get("ics", True):
+        spec["calendar"] = {"base": (conf.get("url") or "").rstrip("/") + "/havora-calendar/",
+                            "tokens": {u: e["token"] for u, e in tokens.items()}}
     try:
         if not container_active():
             raise JobError(f"{CONTAINER}.service nicht aktiv (systemctl --user -M {USER}@ status {CONTAINER})")
@@ -119,6 +127,14 @@ def main(argv):
         write_json(state_path, {"time": now, "ok": False, "enabled": True, "error": str(e)})
         print(f"havora-dms contracts: {e}", file=sys.stderr)
         return 1
+    # Beim Versand neu erzeugte Kalender-Tokens übernehmen (Feed folgt mit havora-dms-calendar.timer)
+    fresh = {u: t for u, t in (result.pop("tokens", None) or {}).items() if u not in tokens and hcal.token_ok(t)}
+    if fresh:
+        current = read_json(tokens_path, {})
+        for user, token in fresh.items():
+            current.setdefault(user, {"token": token, "created": now})
+        write_json(tokens_path, current)
+        os.chmod(tokens_path, 0o600)
     # Verschickte Erinnerungen merken; vergangene Fristen fallen nach 30 Tagen heraus
     write_json(sent_path, hc.prune_sent(set(sent) | set(result.pop("sent", [])), today))
     ok = "error" not in result

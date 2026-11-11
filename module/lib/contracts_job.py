@@ -10,7 +10,8 @@ Letzte Zeile der Ausgabe: JSON mit dem Ergebnis.
 Eingabe:
   {"today": "JJJJ-MM-TT", "reminder_days": [60, 30, 7], "notify_owner": true,
    "notify_groups": [...], "notify_addresses": [...], "fallback_group": "...",
-   "url": "https://dms.<domain>", "sent": ["<dok>:<frist>:<tage>", ...]}
+   "url": "https://dms.<domain>", "sent": ["<dok>:<frist>:<tage>", ...],
+   "calendar": {"base": "https://dms.<domain>/havora-calendar/" oder "", "tokens": {nutzer: token}}}
 
 Je Dokument vom Typ „Vertrag“ (nur Hauptdokumente, keine Versionen):
 1. Verlängerung um N Monate und Laufzeitende vor heute (Status aktiv oder
@@ -22,10 +23,15 @@ Je Dokument vom Typ „Vertrag“ (nur Hauptdokumente, keine Versionen):
    für diese Frist noch nicht verschickt (sent). Empfänger: Eigentümer des
    Dokuments (notify_owner), Mitglieder der Gruppen notify_groups,
    notify_addresses; ohne jeden Empfänger die Mitglieder von fallback_group.
+   Je Paperless-Nutzer eine eigene Mail mit seiner persönlichen Adresse des
+   Kalender-Feeds (calendar.base + Token; fehlt das Token, wird es erzeugt
+   und unter "tokens" zurückgegeben), notify_addresses gemeinsam in einer
+   Mail ohne Token.
    Gescheiterte Mails zählen nicht als verschickt (nächster Lauf).
 """
 import datetime
 import json
+import secrets
 import sys
 
 sys.path.insert(0, "/havora")
@@ -64,27 +70,28 @@ def set_date(doc, field, value):
     CustomFieldInstance.objects.update_or_create(document=doc, field=field, defaults={"value_date": value})
 
 
-def emails_of(users):
-    return [u.email for u in users if u.is_active and u.email]
+def users_of(users):
+    return [(u.username, u.email) for u in users if u.is_active and u.email]
 
 
 def recipients(doc, spec):
-    found = []
+    """([(nutzer, adresse)], [zusätzliche Adressen]) für die Erinnerung."""
+    users = []
     if spec.get("notify_owner", True) and doc.owner is not None:
-        found += emails_of([doc.owner])
+        users += users_of([doc.owner])
     for name in spec.get("notify_groups") or []:
         group = Group.objects.filter(name=name).first()
         if group is not None:
-            found += emails_of(group.user_set.all())
-    found += list(spec.get("notify_addresses") or [])
-    if not found and spec.get("fallback_group"):
+            users += users_of(group.user_set.all())
+    addresses = list(spec.get("notify_addresses") or [])
+    if not users and not addresses and spec.get("fallback_group"):
         group = Group.objects.filter(name=spec["fallback_group"]).first()
         if group is not None:
-            found += emails_of(group.user_set.all())
-    return sorted({a.strip().lower() for a in found if a and "@" in a})
+            users += users_of(group.user_set.all())
+    return users, addresses
 
 
-def reminder(doc, vals, deadline, left, url):
+def reminder(doc, vals, deadline, left, url, calendar=None):
     partner = doc.correspondent.name if doc.correspondent else "–"
     when = "heute" if left == 0 else ("morgen" if left == 1 else f"in {left} Tagen")
     subject = f"Kündigungsfrist {when}: {doc.title}"
@@ -104,6 +111,8 @@ def reminder(doc, vals, deadline, left, url):
         "eingeht, und danach im Archiv den Vertragsstatus auf „gekündigt“ setzen: Dann gibt es keine "
         "weiteren Erinnerungen.",
         "",
+        *([f"Ihre Vertragsfristen im Kalender abonnieren (persönliche Adresse, nicht weitergeben): {calendar}", ""]
+          if calendar else []),
         DISCLAIMER,
     ])
     return subject, body
@@ -112,6 +121,10 @@ def reminder(doc, vals, deadline, left, url):
 def run(spec):
     today = datetime.date.fromisoformat(spec["today"])
     sent = set(spec.get("sent") or [])
+    # Kalender-Tokens je Nutzer (bin/contracts aus calendar-tokens.json); neue gibt
+    # das Ergebnis unter "tokens" zurück (nie in Ausgaben fürs Journal)
+    tokens = dict((spec.get("calendar") or {}).get("tokens") or {})
+    known = set(tokens)
     out = {"contracts": 0, "updated": [], "rolled": [], "open_ended": [], "problems": [], "reminders": [],
            "mail_errors": [], "sent": [], "upcoming": 0}
     doc_type = DocumentType.objects.filter(name=TYPE_NAME).first()
@@ -168,22 +181,32 @@ def run(spec):
         if due is None:
             continue
         left, keys = due
-        to = recipients(doc, spec)
-        entry = {"document": doc.id, "deadline": deadline.isoformat(), "days": left, "recipients": len(to)}
+        users, addresses = recipients(doc, spec)
+        cal = spec.get("calendar") or {}
+        mails = hc.plan_mails(users, addresses, tokens, cal.get("base") or "", secrets.token_urlsafe)
+        entry = {"document": doc.id, "deadline": deadline.isoformat(), "days": left,
+                 "recipients": sum(len(m["to"]) for m in mails)}
         if not mail_ok:
             out["mail_errors"].append({**entry, "error": "kein SMTP in Paperless (PAPERLESS_EMAIL_HOST)"})
             continue
-        if not to:
+        if not mails:
             out["mail_errors"].append({**entry, "error": "kein Empfänger mit Mailadresse"})
             continue
-        subject, body = reminder(doc, vals, deadline, left, spec.get("url") or "")
-        try:
-            EmailMessage(subject=subject, body=body, to=to).send(fail_silently=False)
-        except Exception as e:  # noqa: BLE001 – Mailserver: nächster Lauf versucht es wieder
-            out["mail_errors"].append({**entry, "error": f"{type(e).__name__}: {e}"[:200]})
+        # Einzelmails je Nutzer (mit eigener Kalender-Adresse); als verschickt gilt die
+        # Stufe nur, wenn alle Mails rausgingen (sonst versucht der nächste Lauf alle erneut)
+        failed = None
+        for mail in mails:
+            subject, body = reminder(doc, vals, deadline, left, spec.get("url") or "", mail["calendar"])
+            try:
+                EmailMessage(subject=subject, body=body, to=mail["to"]).send(fail_silently=False)
+            except Exception as e:  # noqa: BLE001 – Mailserver: nächster Lauf versucht es wieder
+                failed = f"{type(e).__name__}: {e}"[:200]
+        if failed:
+            out["mail_errors"].append({**entry, "error": failed})
             continue
-        out["reminders"].append(entry)
+        out["reminders"].append({**entry, "mails": len(mails)})
         out["sent"] += keys
+    out["tokens"] = {u: t for u, t in tokens.items() if u not in known}
     return out
 
 

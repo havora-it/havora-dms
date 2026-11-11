@@ -6,8 +6,11 @@ havora-dms (0.9.0) unstable; urgency=medium
     Verträge, die der Nutzer in Paperless sehen darf, Link zum Dokument.
   * Persönliches, widerrufbares Token in der Adresse
     dms.<domain>/havora-calendar/<token>.ics (bin/calendar issue, revoke,
-    list); immer intern, ohne Zugriffsprotokoll. Gesperrte AD-Konten
-    verlieren ihren Feed beim nächsten Lauf.
+    list); erreichbar wie dms.web, ohne Zugriffsprotokoll. Gesperrte
+    AD-Konten verlieren ihren Feed beim nächsten Lauf.
+  * havora contracts: Erinnerung je Paperless-Nutzer als eigene Mail mit
+    der persönlichen Kalender-Adresse (Token beim Versand angelegt);
+    notify_addresses gemeinsam ohne Token.
   * Statische Dateien unter /run/havora-proxy/dms-calendar, erzeugt von
     havora-dms-calendar.timer (alle 15 min, root); kein eigener Dienst.
   * Antwortdatei: dms.contracts.ics (Standard an), ics_term_end.

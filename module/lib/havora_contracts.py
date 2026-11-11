@@ -225,3 +225,33 @@ def roll_note(previous, new_end, renewal_label):
 OPEN_ENDED_NOTE = ("Laufzeitende {end} überschritten, Verlängerung unbefristet: Der Vertrag läuft auf "
                    "unbestimmte Zeit und ist jederzeit mit der Kündigungsfrist ({notice}) kündbar. "
                    "„Kündigen bis“ geleert, keine Erinnerung mehr. (havora contracts)")
+
+
+def plan_mails(users, addresses, tokens, calendar_base, new_token):
+    """Erinnerungsmails eines Vertrags: eine Mail je Paperless-Nutzer, eine an die übrigen Adressen.
+
+    users: [(nutzername, mailadresse)] (Eigentümer, Gruppenmitglieder, Rückfallgruppe),
+    addresses: zusätzliche Adressen (notify_addresses), tokens: {nutzer: token} (wird
+    ergänzt), calendar_base: "https://dms.<domain>/havora-calendar/" oder "" (Feed aus),
+    new_token: Funktion für ein neues Token.
+    Rückgabe: [{"to": [adresse], "user": nutzer|None, "calendar": url|None}].
+    Nur Mails an genau einen Nutzer tragen dessen persönliche Kalender-Adresse; Adressen
+    aus notify_addresses bekommen nie ein Token (auch wenn sie einem Nutzer gehören,
+    der schon eine eigene Mail bekommt, fallen sie weg).
+    """
+    mails, seen = [], set()
+    for name, address in sorted(users, key=lambda u: u[0].lower()):
+        address = (address or "").strip().lower()
+        if not address or "@" not in address or address in seen:
+            continue
+        seen.add(address)
+        url = None
+        if calendar_base:
+            if name not in tokens:
+                tokens[name] = new_token()
+            url = f"{calendar_base}{tokens[name]}.ics"
+        mails.append({"to": [address], "user": name, "calendar": url})
+    rest = sorted({a.strip().lower() for a in addresses if a and "@" in a} - seen)
+    if rest:
+        mails.append({"to": rest, "user": None, "calendar": None})
+    return mails

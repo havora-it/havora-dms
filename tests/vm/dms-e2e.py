@@ -544,12 +544,12 @@ def step_calendar(word, owner, other):
 
 
 def step_calendar_extern(owner):
-    """Feed von außen: 403 (nur intern)."""
+    """Feed von außen: folgt dms.web (E2E: public → 200)."""
     url = json.loads(CALENDAR_URLS.read_text())[owner]
     status, _, _ = Browser().request("GET", url)
-    if status != 403:
-        fail(f"Feed von {ADDR}: HTTP {status}, erwartet 403")
-    print(f"OK Feed von {ADDR}: 403")
+    if status != 200:
+        fail(f"Feed von {ADDR}: HTTP {status}, erwartet 200 (dms.web public)")
+    print(f"OK Feed von {ADDR} (dms.web public): 200")
 
 
 def step_calendar_locked(owner):
