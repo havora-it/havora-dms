@@ -75,6 +75,11 @@ def _title(contract):
 
 
 def _description(contract, link, kind):
+    if kind == "warranty":
+        return "\n".join([f"Dokument: {contract['title']}",
+                          f"Verkäufer/Hersteller: {contract.get('correspondent') or '–'}",
+                          f"Gewährleistung/Garantie bis: {de(contract.get('warranty'))}", "",
+                          f"Im Dokumentenarchiv: {link}", "", "Mängel vorher melden. " + DISCLAIMER])
     lines = [
         f"Vertrag: {contract['title']}",
         f"Vertragspartner: {contract.get('correspondent') or '–'}",
@@ -99,8 +104,8 @@ def event(contract, kind, day, host, url, stamp, reminder_days=()):
     neuer Termin, der alte verschwindet aus dem Feed.
     """
     link = f"{url.rstrip('/')}/documents/{contract['id']}/details"
-    label = "Kündigen bis" if kind == "cancel" else "Laufzeitende"
-    slug = "kuendigen-bis" if kind == "cancel" else "laufzeitende"
+    label, slug = {"cancel": ("Kündigen bis", "kuendigen-bis"), "end": ("Laufzeitende", "laufzeitende"),
+                   "warranty": ("Gewährleistung endet", "gewaehrleistung")}[kind]
     summary = f"{label}: {_title(contract)}"
     lines = ["BEGIN:VEVENT",
              f"UID:havora-dms-{contract['id']}-{slug}-{ics_date(day)}@{host}",
@@ -112,7 +117,7 @@ def event(contract, kind, day, host, url, stamp, reminder_days=()):
              f"URL:{link}",
              "TRANSP:TRANSPARENT",
              "CLASS:PRIVATE"]
-    if kind == "cancel":
+    if kind in ("cancel", "warranty"):
         for days in sorted(set(reminder_days), reverse=True):
             lines += ["BEGIN:VALARM", "ACTION:DISPLAY", f"DESCRIPTION:{escape(summary)}",
                       f"TRIGGER;RELATED=START:{trigger(days)}", "END:VALARM"]
@@ -124,7 +129,7 @@ def calendar(contracts, host, url, now, reminder_days=(), term_end=False, name="
     """ICS-Text (CRLF, gefaltet) für die übergebenen aktiven Verträge.
 
     contracts: [{"id", "title", "correspondent", "number", "end" (date|None),
-                 "notice", "renewal", "cancel_by" (date|None), "modified" (datetime|None)}]
+                 "notice", "renewal", "cancel_by" (date|None), "warranty" (date|None), "modified" (datetime|None)}]
     DTSTAMP ist die letzte Änderung des Dokuments (sonst now): Der Feed
     ändert sich nur, wenn sich ein Vertrag ändert.
     """
@@ -135,8 +140,10 @@ def calendar(contracts, host, url, now, reminder_days=(), term_end=False, name="
         stamp = c.get("modified") or now
         if c.get("cancel_by"):
             lines += event(c, "cancel", c["cancel_by"], host, url, stamp, reminder_days)
-        if term_end and c.get("end"):
+        if term_end and c.get("end") and c.get("cancel_by"):
             lines += event(c, "end", c["end"], host, url, stamp)
+        if c.get("warranty"):
+            lines += event(c, "warranty", c["warranty"], host, url, stamp, reminder_days)
     lines.append("END:VCALENDAR")
     return "".join(fold(line) + "\r\n" for line in lines)
 
@@ -144,7 +151,7 @@ def calendar(contracts, host, url, now, reminder_days=(), term_end=False, name="
 def contract_from_json(data):
     """Vertrag aus der Ausgabe von calendar_job.py (Daten als ISO-Text)."""
     out = dict(data)
-    for key in ("end", "cancel_by"):
+    for key in ("end", "cancel_by", "warranty"):
         out[key] = datetime.date.fromisoformat(data[key]) if data.get(key) else None
     out["modified"] = datetime.datetime.fromisoformat(data["modified"]) if data.get("modified") else None
     return out

@@ -14,6 +14,10 @@ havora-dms (0.9.0) unstable; urgency=medium
     nach einem Teilfehler nur die fehlenden Mails, keine doppelten.
   * Statische Dateien unter /run/havora-proxy/dms-calendar, erzeugt von
     havora-dms-calendar.timer (alle 15 min, root); kein eigener Dienst.
+  * Erinnerungen an Eigentümer und Gruppen mit Bearbeitungsrecht am
+    Dokument; notify_groups und notify_addresses nur noch als Rückfall.
+  * Neues Feld „Gewährleistung/Garantie bis“ (jedes Dokument): Erinnerung
+    und Termin „Gewährleistung endet“ im Kalender-Feed.
   * Antwortdatei: dms.contracts.ics (Standard an), ics_term_end.
   * havora status: Kalender-Feed im Dienst „Dokumentenarchiv Verträge“.
 

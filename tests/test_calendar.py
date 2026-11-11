@@ -337,3 +337,28 @@ def test_sent_per_recipient():
     assert hc.prune_sent({"7:2026-12-31:30:anna", "7:2020-01-01:7:anna"}, D(2026, 11, 11)) == ["7:2026-12-31:30:anna"]
     job = (MODULE / "lib/contracts_job.py").read_text()
     assert "hc.pending_mails(mails, keys, sent)" in job and "recipient_id(mail)" in job
+
+
+def test_warranty_event():
+    doc = {"id": 9, "title": "Kaufbeleg Laptop", "correspondent": "Händler", "cancel_by": None,
+           "warranty": D(2028, 3, 1), "modified": None}
+    lines = props(hcal.calendar([doc, CONTRACT], "h", "https://h", NOW, [30], term_end=True))
+    assert lines.count("BEGIN:VEVENT") == 3      # Kündigen bis, Laufzeitende (Vertrag), Gewährleistung
+    assert "UID:havora-dms-9-gewaehrleistung-20280301@h" in lines
+    assert "SUMMARY:Gewährleistung endet: Kaufbeleg Laptop (Händler)" in lines
+    i = lines.index("UID:havora-dms-9-gewaehrleistung-20280301@h")
+    assert "BEGIN:VALARM" in lines[i:lines.index("END:VEVENT", i)]
+    assert hcal.contract_from_json({"id": 9, "title": "x", "warranty": "2028-03-01"})["warranty"] == D(2028, 3, 1)
+    job = (MODULE / "lib/calendar_job.py").read_text()
+    assert "Gewährleistung/Garantie bis" in job and "document__deleted_at__isnull=True" in job
+
+
+def test_job_recipients_and_warranty():
+    job = (MODULE / "lib/contracts_job.py").read_text()
+    # Eigentümer und Gruppen mit Bearbeitungsrecht; globale Empfänger nur als Rückfall
+    assert "get_groups_with_perms(doc, attach_perms=True)" in job and '"change_document" in perms' in job
+    rec = job[job.index("def recipients("):job.index("def reminder(")]
+    assert rec.index("if doc.owner is not None or groups:") < rec.index("spec.get(\"notify_addresses\")")
+    assert 'f"w{doc.id}"' in job and "run_warranty(spec, out, sent, tokens, today)" in job
+    setup = (MODULE / "lib/paperless_setup.py").read_text()
+    assert '("Gewährleistung/Garantie bis", DATE, None)' in setup

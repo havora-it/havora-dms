@@ -23,6 +23,10 @@ Je Dokument vom Typ „Vertrag“ (nur Hauptdokumente, keine Versionen):
    für diese Frist noch nicht verschickt (sent). Empfänger: Eigentümer des
    Dokuments (notify_owner), Mitglieder der Gruppen notify_groups,
    notify_addresses; ohne jeden Empfänger die Mitglieder von fallback_group.
+   Ab 0.9.0: Empfänger sind Eigentümer und Mitglieder der Gruppen mit
+   Bearbeitungsrecht am Dokument; die globalen Empfänger nur als Rückfall.
+4. Erinnerung an „Gewährleistung/Garantie bis“ an jedem Dokument mit dem
+   Feld (Schlüssel w<dok>:<datum>:<stufe>), gleiche Empfänger und Stufen.
    Je Paperless-Nutzer eine eigene Mail mit seiner persönlichen Adresse des
    Kalender-Feeds (calendar.base + Token; fehlt das Token, wird es erzeugt
    und unter "tokens" zurückgegeben), notify_addresses gemeinsam in einer
@@ -74,16 +78,34 @@ def users_of(users):
     return [(u.username, u.email) for u in users if u.is_active and u.email]
 
 
+def edit_groups(doc):
+    """Gruppen mit Bearbeitungsrecht an diesem Dokument (Objektrechte in Paperless)."""
+    from guardian.shortcuts import get_groups_with_perms
+    return [g for g, perms in get_groups_with_perms(doc, attach_perms=True).items() if "change_document" in perms]
+
+
 def recipients(doc, spec):
-    """([(nutzer, adresse)], [zusätzliche Adressen]) für die Erinnerung."""
+    """([(nutzer, adresse)], [zusätzliche Adressen]) für die Erinnerung.
+
+    Zuständig sind der Eigentümer und die Mitglieder aller Gruppen mit
+    Bearbeitungsrecht an diesem Dokument (aus dem AD abgeglichene Gruppen).
+    Nur wenn ein Dokument weder Eigentümer noch solche Gruppen hat, gelten
+    die globalen notify_groups und notify_addresses, ohne jeden Empfänger
+    zuletzt die Mitglieder von fallback_group.
+    """
     users = []
+    groups = edit_groups(doc)
     if spec.get("notify_owner", True) and doc.owner is not None:
         users += users_of([doc.owner])
+    for group in groups:
+        users += users_of(group.user_set.all())
+    if doc.owner is not None or groups:
+        return users, []
+    addresses = list(spec.get("notify_addresses") or [])
     for name in spec.get("notify_groups") or []:
         group = Group.objects.filter(name=name).first()
         if group is not None:
             users += users_of(group.user_set.all())
-    addresses = list(spec.get("notify_addresses") or [])
     if not users and not addresses and spec.get("fallback_group"):
         group = Group.objects.filter(name=spec["fallback_group"]).first()
         if group is not None:
@@ -118,6 +140,83 @@ def reminder(doc, vals, deadline, left, url, calendar=None):
     return subject, body
 
 
+WARRANTY = "Gewährleistung/Garantie bis"
+
+
+def warranty_reminder(doc, deadline, left, url, calendar=None):
+    partner = doc.correspondent.name if doc.correspondent else "–"
+    when = "heute" if left == 0 else ("morgen" if left == 1 else f"in {left} Tagen")
+    subject = f"Gewährleistung/Garantie endet {when}: {doc.title}"
+    body = "\n".join([
+        f"Die Gewährleistung bzw. Garantie zu „{doc.title}“ endet {when}, am {hc.de(deadline)}.",
+        "",
+        f"Verkäufer/Hersteller: {partner}",
+        f"Im Dokumentenarchiv: {url.rstrip('/')}/documents/{doc.id}/details",
+        "",
+        "Mängel bitte vorher beim Verkäufer bzw. Hersteller melden.",
+        "",
+        *([f"Ihre Fristen im Kalender abonnieren (persönliche Adresse, nicht weitergeben): {calendar}", ""]
+          if calendar else []),
+        "Hinweis: Das Datum stammt aus den Angaben im Dokumentenarchiv, als Hilfe und ohne Gewähr; "
+        "keine Rechtsberatung.",
+    ])
+    return subject, body
+
+
+def notify(doc, spec, out, sent, tokens, deadline, left, keys, render):
+    """Erinnerung an alle Zuständigen, je Nutzer eine Mail mit eigener Kalender-Adresse.
+
+    Versandstand je Empfänger („<schlüssel>:<empfänger>“): Nach einem Teilfehler schickt der
+    nächste Lauf nur die fehlenden Mails; die Stufe gilt als erledigt, wenn alle raus sind.
+    """
+    users, addresses = recipients(doc, spec)
+    cal = spec.get("calendar") or {}
+    mails = hc.plan_mails(users, addresses, tokens, cal.get("base") or "", secrets.token_urlsafe)
+    entry = {"document": doc.id, "deadline": deadline.isoformat(), "days": left,
+             "recipients": sum(len(m["to"]) for m in mails)}
+    if not getattr(settings, "EMAIL_ENABLED", False):
+        out["mail_errors"].append({**entry, "error": "kein SMTP in Paperless (PAPERLESS_EMAIL_HOST)"})
+        return
+    if not mails:
+        out["mail_errors"].append({**entry, "error": "kein Empfänger mit Mailadresse"})
+        return
+    failed = None
+    for mail in hc.pending_mails(mails, keys, sent):
+        subject, body = render(mail["calendar"])
+        try:
+            EmailMessage(subject=subject, body=body, to=mail["to"]).send(fail_silently=False)
+        except Exception as e:  # noqa: BLE001 – Mailserver: nächster Lauf versucht es wieder
+            failed = f"{type(e).__name__}: {e}"[:200]
+            continue
+        done = [f"{k}:{hc.recipient_id(mail)}" for k in keys]
+        sent.update(done)
+        out["sent"] += done
+    if failed:
+        out["mail_errors"].append({**entry, "error": failed})
+        return
+    out["reminders"].append({**entry, "mails": len(mails)})
+    out["sent"] += keys
+
+
+def run_warranty(spec, out, sent, tokens, today):
+    """Erinnerung an „Gewährleistung/Garantie bis“ an jedem Dokument mit dem Feld (Schlüssel w<dok>)."""
+    field = CustomField.objects.filter(name=WARRANTY).first()
+    if field is None:
+        return
+    for inst in CustomFieldInstance.objects.filter(field=field, value_date__isnull=False, document__deleted_at__isnull=True).select_related(
+            "document", "document__owner", "document__correspondent"):
+        doc, deadline = inst.document, inst.value_date
+        if doc is None or getattr(doc, "root_document_id", None):
+            continue
+        out["warranties"] += 1
+        due = hc.due_reminder(f"w{doc.id}", deadline, today, spec.get("reminder_days") or [], sent)
+        if due is None:
+            continue
+        left, keys = due
+        notify(doc, spec, out, sent, tokens, deadline, left, keys,
+               lambda cal, d=doc, dl=deadline, lf=left: warranty_reminder(d, dl, lf, spec.get("url") or "", cal))
+
+
 def run(spec):
     today = datetime.date.fromisoformat(spec["today"])
     sent = set(spec.get("sent") or [])
@@ -126,7 +225,7 @@ def run(spec):
     tokens = dict((spec.get("calendar") or {}).get("tokens") or {})
     known = set(tokens)
     out = {"contracts": 0, "updated": [], "rolled": [], "open_ended": [], "problems": [], "reminders": [],
-           "mail_errors": [], "sent": [], "upcoming": 0}
+           "mail_errors": [], "sent": [], "upcoming": 0, "warranties": 0}
     doc_type = DocumentType.objects.filter(name=TYPE_NAME).first()
     fields = {name: CustomField.objects.filter(name=name).first() for name in NAMES}
     missing = [n for n, f in fields.items() if f is None]
@@ -136,7 +235,6 @@ def run(spec):
                         + "); läuft havora-dms-sync?")
         return out
     options = {n: labels(f) for n, f in fields.items()}
-    mail_ok = bool(getattr(settings, "EMAIL_ENABLED", False))
     docs = Document.objects.filter(document_type=doc_type, root_document__isnull=True).select_related(
         "owner", "correspondent")
     for doc in docs:
@@ -181,36 +279,9 @@ def run(spec):
         if due is None:
             continue
         left, keys = due
-        users, addresses = recipients(doc, spec)
-        cal = spec.get("calendar") or {}
-        mails = hc.plan_mails(users, addresses, tokens, cal.get("base") or "", secrets.token_urlsafe)
-        entry = {"document": doc.id, "deadline": deadline.isoformat(), "days": left,
-                 "recipients": sum(len(m["to"]) for m in mails)}
-        if not mail_ok:
-            out["mail_errors"].append({**entry, "error": "kein SMTP in Paperless (PAPERLESS_EMAIL_HOST)"})
-            continue
-        if not mails:
-            out["mail_errors"].append({**entry, "error": "kein Empfänger mit Mailadresse"})
-            continue
-        # Einzelmails je Nutzer (mit eigener Kalender-Adresse). Versandstand je Empfänger
-        # („<dok>:<frist>:<stufe>:<empfänger>“): Nach einem Teilfehler schickt der nächste
-        # Lauf nur die fehlenden Mails; die Stufe gilt als erledigt, wenn alle raus sind
-        failed = None
-        for mail in hc.pending_mails(mails, keys, sent):
-            subject, body = reminder(doc, vals, deadline, left, spec.get("url") or "", mail["calendar"])
-            try:
-                EmailMessage(subject=subject, body=body, to=mail["to"]).send(fail_silently=False)
-            except Exception as e:  # noqa: BLE001 – Mailserver: nächster Lauf versucht es wieder
-                failed = f"{type(e).__name__}: {e}"[:200]
-                continue
-            done = [f"{k}:{hc.recipient_id(mail)}" for k in keys]
-            sent.update(done)
-            out["sent"] += done
-        if failed:
-            out["mail_errors"].append({**entry, "error": failed})
-            continue
-        out["reminders"].append({**entry, "mails": len(mails)})
-        out["sent"] += keys
+        notify(doc, spec, out, sent, tokens, deadline, left, keys,
+               lambda cal, d=doc, v=vals, dl=deadline, lf=left: reminder(d, v, dl, lf, spec.get("url") or "", cal))
+    run_warranty(spec, out, sent, tokens, today)
     out["tokens"] = {u: t for u, t in tokens.items() if u not in known}
     return out
 

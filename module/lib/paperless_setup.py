@@ -83,6 +83,9 @@ CONTRACT_FIELDS = [
     ("Kündigen bis", DATE, None),
     ("Vertragsstatus", SELECT, [("Entwurf", "entwurf"), ("Freigabe", "freigabe"), ("aktiv", "aktiv"),
                                 ("gekündigt", "gekuendigt"), ("beendet", "beendet")]),
+    # Ab 0.9.0: an jedem Dokument nutzbar (Vertrag, Rechnung, Kaufbeleg); Erinnerung
+    # und Termin im Kalender-Feed (havora contracts, bin/calendar)
+    ("Gewährleistung/Garantie bis", DATE, None),
 ]
 CONTRACT_VIEW = "Verträge, Kündigen bis < 90 Tage"
 OPTION_ID_MAX = 16

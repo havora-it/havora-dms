@@ -176,12 +176,12 @@
                 30,
                 7
               ],
-              "description": "Erinnerung so viele Tage vor „Kündigen bis“ (je Frist und Stufe eine Mail; ist beim ersten Lauf schon eine spätere Stufe erreicht, nur eine). Leer: keine Erinnerungen"
+              "description": "Erinnerung so viele Tage vor „Kündigen bis“ (je Frist und Stufe eine Mail; ist beim ersten Lauf schon eine spätere Stufe erreicht, nur eine). Leer: keine Erinnerungen. Gilt auch für „Gewährleistung/Garantie bis“ (an jedem Dokument)"
             },
             "notify_owner": {
               "type": "boolean",
               "default": true,
-              "description": "Eigentümer des Vertragsdokuments in Paperless erinnern (Mailadresse aus dem SSO)"
+              "description": "Eigentümer des Dokuments erinnern (Mailadresse aus dem SSO). Zusätzlich gehen Erinnerungen immer an die Mitglieder aller Gruppen mit Bearbeitungsrecht am Dokument (je Nutzer eine Mail mit persönlicher Kalender-Adresse)"
             },
             "notify_groups": {
               "type": "array",
@@ -190,7 +190,7 @@
                 "$ref": "#/$defs/dms_ad_group"
               },
               "default": [],
-              "description": "Zusätzlich alle Mitglieder dieser Gruppen in Paperless (AD-Gruppen, übernommen bei der Anmeldung per SSO) erinnern"
+              "description": "Rückfall: nur für Dokumente ohne Eigentümer und ohne Gruppen mit Bearbeitungsrecht alle Mitglieder dieser Gruppen in Paperless (AD-Gruppen) erinnern"
             },
             "notify_addresses": {
               "type": "array",
@@ -201,7 +201,7 @@
                 "pattern": "^[^@\\s,]+@[^@\\s,]+\\.[^@\\s,]+$"
               },
               "default": [],
-              "description": "Zusätzliche Empfänger der Erinnerung (Mailadressen). Ohne jeden Empfänger gehen Erinnerungen an die Mitglieder von dms.access.admin_group"
+              "description": "Rückfall: nur für Dokumente ohne Eigentümer und ohne Gruppen mit Bearbeitungsrecht zusätzlich an diese Mailadressen (gemeinsame Mail ohne Kalender-Adresse). Ohne jeden Empfänger gehen Erinnerungen an die Mitglieder von dms.access.admin_group"
             },
             "ics": {
               "type": "boolean",

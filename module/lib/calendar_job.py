@@ -11,7 +11,8 @@ Ausgabe:  {"contracts": {"<id>": {...}}, "visible": {"nutzer": [ids]},
 
 Aktiv heißt: Dokumenttyp „Vertrag“, Hauptdokument, Vertragsstatus nicht
 Entwurf, Freigabe, gekündigt oder beendet, „Kündigen bis“ gesetzt (das
-schreibt havora contracts). Sichtbar heißt: wie in Paperless (Eigentümer,
+schreibt havora contracts). Dazu jedes Dokument mit „Gewährleistung/Garantie
+bis“ (beliebiger Typ, z. B. Kaufbeleg). Sichtbar heißt: wie in Paperless (Eigentümer,
 ohne Eigentümer, Recht „view“ für den Nutzer oder seine Gruppen;
 Superuser alles). Deaktivierte Nutzer (z. B. gesperrtes AD-Konto, Abgleich)
 bekommen keinen Feed.
@@ -26,6 +27,7 @@ from django.contrib.auth.models import User  # noqa: E402
 from documents.models import CustomField, CustomFieldInstance, Document, DocumentType  # noqa: E402
 
 TYPE_NAME = "Vertrag"
+WARRANTY = "Gewährleistung/Garantie bis"
 NAMES = ("Vertragsnummer", "Laufzeitende", "Kündigungsfrist", "Verlängerung", "Kündigen bis", "Vertragsstatus")
 
 
@@ -73,6 +75,18 @@ def run(spec):
             "notice": vals.get("Kündigungsfrist"), "renewal": vals.get("Verlängerung"),
             "cancel_by": vals["Kündigen bis"].isoformat(),
             "modified": doc.modified.isoformat() if doc.modified else None}
+    # Gewährleistung/Garantie an jedem Dokument mit dem Feld (ab 0.9.0)
+    warranty = CustomField.objects.filter(name=WARRANTY).first()
+    if warranty is not None:
+        for inst in CustomFieldInstance.objects.filter(
+                field=warranty, value_date__isnull=False, document__deleted_at__isnull=True,
+                document__root_document__isnull=True).select_related("document", "document__correspondent"):
+            doc = inst.document
+            entry = out["contracts"].setdefault(str(doc.id), {
+                "id": doc.id, "title": doc.title,
+                "correspondent": doc.correspondent.name if doc.correspondent else None,
+                "cancel_by": None, "modified": doc.modified.isoformat() if doc.modified else None})
+            entry["warranty"] = inst.value_date.isoformat()
     ids = [int(i) for i in out["contracts"]]
     for name in spec.get("users") or []:
         user = User.objects.filter(username=name).first()

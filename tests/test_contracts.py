@@ -44,7 +44,7 @@ def test_options_match_setup():
                              .replace("SELECT", "None") + "]")
     by_name = {name: opts for name, _kind, opts in pairs}
     assert list(by_name) == ["Vertragsnummer", "Vertragsbeginn", "Laufzeitende", "Kündigungsfrist",
-                             "Verlängerung", "Kündigen bis", "Vertragsstatus"]
+                             "Verlängerung", "Kündigen bis", "Vertragsstatus", "Gewährleistung/Garantie bis"]
     # Texte wie in havora-sign (Schnittstelle der Brücke)
     assert [label for label, _ in by_name["Kündigungsfrist"]] == [
         "1 Monat", "1 Monat zum Monatsende", "3 Monate", "3 Monate zum Monatsende", "3 Monate zum Quartalsende",
