@@ -10,7 +10,8 @@ havora-dms (0.9.0) unstable; urgency=medium
     AD-Konten verlieren ihren Feed beim nächsten Lauf.
   * havora contracts: Erinnerung je Paperless-Nutzer als eigene Mail mit
     der persönlichen Kalender-Adresse (Token beim Versand angelegt);
-    notify_addresses gemeinsam ohne Token.
+    notify_addresses gemeinsam ohne Token. Versandstand je Empfänger:
+    nach einem Teilfehler nur die fehlenden Mails, keine doppelten.
   * Statische Dateien unter /run/havora-proxy/dms-calendar, erzeugt von
     havora-dms-calendar.timer (alle 15 min, root); kein eigener Dienst.
   * Antwortdatei: dms.contracts.ics (Standard an), ics_term_end.

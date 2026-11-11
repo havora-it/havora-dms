@@ -192,15 +192,20 @@ def run(spec):
         if not mails:
             out["mail_errors"].append({**entry, "error": "kein Empfänger mit Mailadresse"})
             continue
-        # Einzelmails je Nutzer (mit eigener Kalender-Adresse); als verschickt gilt die
-        # Stufe nur, wenn alle Mails rausgingen (sonst versucht der nächste Lauf alle erneut)
+        # Einzelmails je Nutzer (mit eigener Kalender-Adresse). Versandstand je Empfänger
+        # („<dok>:<frist>:<stufe>:<empfänger>“): Nach einem Teilfehler schickt der nächste
+        # Lauf nur die fehlenden Mails; die Stufe gilt als erledigt, wenn alle raus sind
         failed = None
-        for mail in mails:
+        for mail in hc.pending_mails(mails, keys, sent):
             subject, body = reminder(doc, vals, deadline, left, spec.get("url") or "", mail["calendar"])
             try:
                 EmailMessage(subject=subject, body=body, to=mail["to"]).send(fail_silently=False)
             except Exception as e:  # noqa: BLE001 – Mailserver: nächster Lauf versucht es wieder
                 failed = f"{type(e).__name__}: {e}"[:200]
+                continue
+            done = [f"{k}:{hc.recipient_id(mail)}" for k in keys]
+            sent.update(done)
+            out["sent"] += done
         if failed:
             out["mail_errors"].append({**entry, "error": failed})
             continue

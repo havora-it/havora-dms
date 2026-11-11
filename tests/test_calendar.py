@@ -318,3 +318,22 @@ def test_contracts_passes_and_stores_tokens(tmp_path):
     subprocess.run([sys.executable, str(MODULE / "bin/contracts"), "--config", str(conf)], env=env, check=True,
                    capture_output=True)
     assert "calendar" not in json.loads((tmp_path / "spec.json").read_text())
+
+
+def test_sent_per_recipient():
+    import havora_contracts as hc
+    mails = [{"to": ["anna@x.de"], "user": "anna", "calendar": None},
+             {"to": ["bernd@x.de"], "user": "bernd", "calendar": None},
+             {"to": ["a@x.de", "b@x.de"], "user": None, "calendar": None}]
+    keys = ["7:2026-12-31:30", "7:2026-12-31:60"]
+    assert hc.recipient_id(mails[2]) == "@a@x.de,b@x.de"
+    assert hc.pending_mails(mails, keys, set()) == mails
+    # anna bekam beide Stufen, bernd nur eine: anna fällt weg
+    sent = {f"{k}:anna" for k in keys} | {"7:2026-12-31:60:bernd"}
+    assert hc.pending_mails(mails, keys, sent) == mails[1:]
+    sent |= {"7:2026-12-31:30:bernd", "7:2026-12-31:30:@a@x.de,b@x.de", "7:2026-12-31:60:@a@x.de,b@x.de"}
+    assert hc.pending_mails(mails, keys, sent) == []
+    # Aufräumen kennt die längeren Schlüssel
+    assert hc.prune_sent({"7:2026-12-31:30:anna", "7:2020-01-01:7:anna"}, D(2026, 11, 11)) == ["7:2026-12-31:30:anna"]
+    job = (MODULE / "lib/contracts_job.py").read_text()
+    assert "hc.pending_mails(mails, keys, sent)" in job and "recipient_id(mail)" in job

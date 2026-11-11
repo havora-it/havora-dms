@@ -255,3 +255,13 @@ def plan_mails(users, addresses, tokens, calendar_base, new_token):
     if rest:
         mails.append({"to": rest, "user": None, "calendar": None})
     return mails
+
+
+def recipient_id(mail):
+    """Kennung eines Empfängers für den Versandstand: Nutzername bzw. die Adressen der Sammelmail."""
+    return mail["user"] if mail.get("user") else "@" + ",".join(mail["to"])
+
+
+def pending_mails(mails, keys, sent):
+    """Mails, die für die fälligen Stufen keys noch fehlen (Versandstand je Empfänger)."""
+    return [m for m in mails if not all(f"{k}:{recipient_id(m)}" in sent for k in keys)]
