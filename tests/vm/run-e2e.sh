@@ -63,6 +63,9 @@ id_e2e() { sut "python3 /root/identity-e2e.py $*"; }
 mail_loc() { sut "MAIL_ADDR=127.0.0.1 python3 /root/mail-e2e.py $*"; }
 dms_ext() { sut "ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py $*"; }
 dms_loc() { sut "DMS_ADDR=127.0.0.1 python3 /root/dms-e2e.py $*"; }
+# Aus dem LAN (172.31.99.0/24, intern): IMAP 993 ist seit havora-mail 0.36.0
+# standardmäßig nur intern erreichbar (exposure mail.clients)
+dms_lan() { sut "ip netns exec lan env DMS_ADDR=172.31.99.1 python3 /root/dms-e2e.py $*"; }
 idempotent() { sut "havora apply -n | grep -qx 'Keine Änderungen.'"; }
 now() { sut "date +%s"; }
 status_ok() { fc status "'Havora Wiederherstellung'" "$@"; }
@@ -156,7 +159,7 @@ check "e2e-bert in havora-dms-users: Anmeldung, kein Superuser" sh -c "ssh $ssh_
 echo "== Eingänge"
 check "PDF (nur Bild) über den Eingangsordner, OCR-Text erkannt" dms_loc consume Bananenkiste
 check "Volltextsuche als e2e-bert findet das Kennwort (von außen)" dms_ext search e2e-bert Bananenkiste
-check "Mail mit PDF-Anhang an belege@$domain landet in Paperless" dms_ext mail Kirschkuchen
+check "Mail mit PDF-Anhang an belege@$domain landet in Paperless (Prüfung per IMAP aus dem LAN)" dms_lan mail Kirschkuchen
 check "Volltextsuche als e2e-anna findet den Mail-Anhang" dms_ext search e2e-anna Kirschkuchen
 check "Kalender-Feed: Vertrag von e2e-anna, Rechte, 404, kein Token im Journal, Sperren" dms_loc calendar Bananenkiste e2e-anna e2e-bert
 check "Kalender-Feed von außen wie dms.web (public: 200)" dms_ext calendar-extern e2e-anna
