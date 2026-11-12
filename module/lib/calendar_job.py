@@ -39,8 +39,13 @@ def labels(field):
 def visible_ids(user, ids):
     if user.is_superuser:
         return sorted(ids)
-    from documents.permissions import get_objects_for_user_owner_aware
-    allowed = get_objects_for_user_owner_aware(user, "documents.view_document", Document)
+    from documents import permissions
+    if hasattr(permissions, "permitted_document_ids"):
+        # Paperless ab 3.x: get_objects_for_user_owner_aware gibt es nicht mehr;
+        # Versionen folgen dem Hauptdokument, Papierkorb bleibt außen vor
+        allowed = permissions.permitted_document_ids(user, perm="view_document")
+        return sorted(set(Document.objects.filter(id__in=ids).filter(id__in=allowed).values_list("id", flat=True)))
+    allowed = permissions.get_objects_for_user_owner_aware(user, "documents.view_document", Document)
     return sorted(set(allowed.filter(id__in=ids).values_list("id", flat=True)))
 
 

@@ -97,6 +97,7 @@ def test_job_compiles():
     job = (MODULE / "lib/calendar_job.py").read_text()
     compile(job, "calendar_job.py", "exec")
     assert "get_objects_for_user_owner_aware" in job and "root_document__isnull=True" in job
+    assert "permitted_document_ids" in job  # Paperless ab 3.x
     assert "is_active" in job and "STATUS_INACTIVE" in job
 
 

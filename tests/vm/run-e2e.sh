@@ -187,6 +187,8 @@ check "Falsche Anmeldungen an der API (von 192.0.2.7)" sut "ip netns exec extern
 check "Fehlversuche im Log mit Client-Adresse" sut "journalctl -q CONTAINER_NAME=havora-dms-paperless --since -5min | grep -q 'Login failed for user .e2e-angreifer'"
 check "Fehlversuche geparst (paperless-ngx-logs)" sut "timeout 120 sh -c 'until cscli metrics show parsers | grep \" andreasbrett/paperless-ngx-logs \" | awk -F\"|\" \"{exit !(\\\$4+0>0)}\"; do sleep 5; done'"
 check "Sperre für 192.0.2.7 (paperless-ngx-bf)" sut "timeout 120 sh -c 'until cscli decisions list -i 192.0.2.7 -o raw | grep -q paperless-ngx; do sleep 5; done'"
+# Für die Auswertung: Adresse im Log, Alarme und Entscheidungen der Engine
+sut "journalctl -q -o cat CONTAINER_NAME=havora-dms-paperless --since -10min | grep 'Login failed' | tail -2; cscli alerts list -o raw 2>&1 | tail -4; cscli decisions list -o raw 2>&1 | tail -4" 2>/dev/null | sed 's/^/       Sperre: /'
 mc entsperren 192.0.2.7 >/dev/null 2>&1
 
 echo "== Status"
@@ -204,6 +206,7 @@ sut "bash /root/e2e/checks.sh netze >/dev/null 2>&1; bash /root/e2e/checks.sh sm
 mail_loc dns-publish "$domain" >/dev/null 2>&1
 sut "havora-mail dns --check >/dev/null 2>&1"
 check "apply -n nach Neustart leer" idempotent
+sut "havora apply -n 2>&1 | head -30" 2>/dev/null | grep -v '^Keine Änderungen' | sed 's/^/       apply -n: /'
 check "Anmeldung per SSO nach Neustart, Suche findet beide Dokumente" sh -c "ssh $ssh_opts root@$ip 'cd /; ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py search e2e-anna Bananenkiste && ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py search e2e-anna Kirschkuchen'"
 check "Eingangsordner nach Neustart" dms_loc consume Apfelstrudel
 check "Status nach Neustart ohne WARN/CRIT (außer Wiederherstellung)" sh -c "for i in \$(seq 18); do ssh $ssh_opts root@$ip \"bash /root/e2e/full-checks.sh status 'Havora Wiederherstellung'\" >/dev/null 2>&1 && exit 0; sleep 10; done; ssh $ssh_opts root@$ip \"bash /root/e2e/full-checks.sh status 'Havora Wiederherstellung'\""
