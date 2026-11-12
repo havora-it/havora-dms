@@ -357,7 +357,13 @@ def imap_box(box):
     öffentlichen Port 993, den nftables auf 4993 umleitet.
     """
     password = json.loads(Path("/var/lib/havora/secrets/dms_mailbox.json").read_text())["password"]
-    addr, port = ("127.0.0.1", box["imap_port"]) if ADDR == "127.0.0.1" else (ADDR, 993)
+    if ADDR != "127.0.0.1":
+        # IMAP 993 ist seit havora-mail 0.36.0 standardmäßig nur intern
+        # (exposure mail.clients): wie Paperless vom Server selbst abrufen,
+        # dafür ins Netz des Hosts wechseln (root, PID 1)
+        with open("/proc/1/ns/net") as ns:
+            os.setns(ns.fileno(), os.CLONE_NEWNET)
+    addr, port = "127.0.0.1", box["imap_port"]
 
     class Imap(imaplib.IMAP4_SSL):
         def _create_socket(self, timeout):
