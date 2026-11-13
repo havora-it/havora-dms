@@ -63,7 +63,8 @@ id_e2e() { sut "python3 /root/identity-e2e.py $*"; }
 mail_loc() { sut "MAIL_ADDR=127.0.0.1 python3 /root/mail-e2e.py $*"; }
 dms_ext() { sut "ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py $*"; }
 dms_loc() { sut "DMS_ADDR=127.0.0.1 python3 /root/dms-e2e.py $*"; }
-idempotent() { sut "havora apply -n | grep -qx 'Keine Änderungen.'"; }
+# Bei Änderungen die geplanten Schritte ins Log (ohne Hinweise vorneweg)
+idempotent() { sut "havora apply -n >/root/e2e-apply-n.txt 2>&1; grep -qx 'Keine Änderungen.' /root/e2e-apply-n.txt || { grep -vE '^(HINWEIS|WARNUNG) ' /root/e2e-apply-n.txt | head -15; exit 1; }"; }
 now() { sut "date +%s"; }
 status_ok() { fc status "'Havora Wiederherstellung'" "$@"; }
 memory() { fc memory "'$1'"; }
@@ -136,7 +137,8 @@ check "Paperless: Broker im Valkey mit Präfix (Schlüssel dms:*)" sut "$vk --sc
 check "OIDC-Client dms in Authelia nur für havora-dms-users/-admins, 2FA" sut "grep -q 'client_id: dms' /srv/hv/identity/authelia/configuration.yml && grep -A6 'havora_dms:' /srv/hv/identity/authelia/configuration.yml | grep -q 'policy: two_factor' && grep -A8 'havora_dms:' /srv/hv/identity/authelia/configuration.yml | grep -q 'group:havora-dms-users'"
 check "Abgleich: AD-Gruppen, Dienstkonto havora-belege, Geräte-Passwort, Mailkonto in Paperless" sut "systemctl start havora-dms-sync.service && journalctl -q -u havora-dms-sync.service -n 5 --no-pager | tail -3 && samba-tool group show havora-dms-users >/dev/null && samba-tool group show havora-dms-admins >/dev/null && samba-tool user show havora-belege | grep -q 'mail: belege@$domain' && test \"\$(stat -c '%a %U' /var/lib/havora/secrets/dms_mailbox.json)\" = '600 root' && python3 -c 'import json; s=json.load(open(\"/var/lib/havora-dms/state.json\")); assert s[\"ok\"], s; print(\"OK\", s[\"mailbox\"][\"note\"], s[\"paperless\"])'"
 check "Abgleich zweimal: Geräte-Passwort geprüft und behalten" sut "systemctl start havora-dms-sync.service && python3 -c 'import json; s=json.load(open(\"/var/lib/havora-dms/state.json\")); assert s[\"ok\"] and s[\"mailbox\"][\"note\"] == \"Geräte-Passwort vorhanden\", s; print(\"OK\", s[\"mailbox\"][\"note\"])'"
-check "Status: Havora Dokumentenarchiv und Eingang OK" sut "/usr/lib/check_mk_agent/local/havora | grep -E 'Dokumentenarchiv' | tee /dev/stderr | grep -c '^0 ' | grep -qx 2"
+# Drei Dienste seit 0.8.0 (Dokumentenarchiv, Eingang, Verträge), alle OK
+check "Status: Havora Dokumentenarchiv, Eingang und Verträge OK" sut "/usr/lib/check_mk_agent/local/havora | grep -E 'Dokumentenarchiv' | tee /dev/stderr | awk '{ n++ } !/^0 / { bad++ } END { exit !(n == 3 && !bad) }'"
 check "Status ohne WARN/CRIT (außer Wiederherstellung)" status_ok
 sut "havora status" >"$out-status.txt" 2>&1
 sed 's/^/       /' "$out-status.txt"
@@ -201,12 +203,13 @@ sut "systemctl reboot" 2>/dev/null
 check "Testserver wieder erreichbar" wait_sut
 check "rpool/hv entsperrt (Tang)" sut "timeout 120 sh -c 'until test \$(zfs get -H -o value keystatus rpool/hv) = available; do sleep 3; done'"
 check "Alle Container healthy (≤ 15 min)" reboot_healthy "$t0"
-# Testaufbau übersteht den Neustart nicht: Namespaces, Test-SMTP, Soll-Records in Knot
-sut "bash /root/e2e/checks.sh netze >/dev/null 2>&1; bash /root/e2e/checks.sh smtp >/dev/null 2>&1"
+# Testaufbau übersteht den Neustart nicht: Namespaces, Test-SMTP, Soll-Records in Knot.
+# Auch die LAN-Karte hv-lan (access.internal_interfaces): ohne sie fehlt
+# 192.168.77.1 in den internen Netzen und apply -n will das Caddyfile ändern
+sut "bash /root/e2e/checks.sh netze >/dev/null 2>&1; bash /root/e2e/proxy-checks.sh lannetz >/dev/null 2>&1; bash /root/e2e/checks.sh smtp >/dev/null 2>&1"
 mail_loc dns-publish "$domain" >/dev/null 2>&1
 sut "havora-mail dns --check >/dev/null 2>&1"
 check "apply -n nach Neustart leer" idempotent
-sut "havora apply -n 2>&1 | head -30" 2>/dev/null | grep -v '^Keine Änderungen' | sed 's/^/       apply -n: /'
 check "Anmeldung per SSO nach Neustart, Suche findet beide Dokumente" sh -c "ssh $ssh_opts root@$ip 'cd /; ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py search e2e-anna Bananenkiste && ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py search e2e-anna Kirschkuchen'"
 check "Eingangsordner nach Neustart" dms_loc consume Apfelstrudel
 check "Status nach Neustart ohne WARN/CRIT (außer Wiederherstellung)" sh -c "for i in \$(seq 18); do ssh $ssh_opts root@$ip \"bash /root/e2e/full-checks.sh status 'Havora Wiederherstellung'\" >/dev/null 2>&1 && exit 0; sleep 10; done; ssh $ssh_opts root@$ip \"bash /root/e2e/full-checks.sh status 'Havora Wiederherstellung'\""
