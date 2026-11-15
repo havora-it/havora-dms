@@ -123,8 +123,9 @@ def test_module_contract():
     assert "user_groups" in client["allowed_groups"] and "admin_group" in client["allowed_groups"]
     assert {e["template"] for e in META["files"]} == {p.name for p in (MODULE / "templates").iterdir()}
     assert {q["file"] for q in META["quadlets"]} == {p.name for p in (MODULE / "quadlet").iterdir()}
-    assert META["enable"] == ["havora-dms-rundir.service", "havora-dms-sync.timer", "havora-dms-contracts.timer"]
-    for name in ("bin/status", "bin/sync", "bin/branding", "bin/contracts"):
+    assert META["enable"] == ["havora-dms-rundir.service", "havora-dms-sync.timer", "havora-dms-contracts.timer",
+                              "havora-dms-calendar.timer"]
+    for name in ("bin/status", "bin/sync", "bin/branding", "bin/contracts", "bin/calendar"):
         assert os.access(MODULE / name, os.X_OK), name
     files = {e["template"]: e for e in META["files"]}
     assert files["paperless.env.j2"]["mode"] == "0600" and files["paperless.env.j2"]["owner"] == "hv-dms"
@@ -175,7 +176,7 @@ def test_schema_defaults():
                                   "spam_review_days": 7}
     assert dms["office"]["enabled"] is False and dms["trash_days"] == 30
     assert dms["contracts"] == {"enabled": True, "reminder_days": [60, 30, 7], "notify_owner": True,
-                                "notify_groups": [], "notify_addresses": []}
+                                "notify_groups": [], "notify_addresses": [], "ics": True, "ics_term_end": False}
     v = jsonschema.Draft202012Validator(SCHEMA)
     assert not list(v.iter_errors({"dms": {"ocr": {"languages": ["deu", "fra"]}, "access": {"admin_group": "IT"}}}))
     for bad in ({"ocr": {"languages": ["tlh"]}}, {"access": {"user_groups": []}},
@@ -350,7 +351,7 @@ def test_sync_json():
                                 "junk_folder": "Junk Mail", "reviewers_group": "havora-dms-belege",
                                 "spam_review_days": 7},
                     "contracts": {"enabled": True, "reminder_days": [60, 30, 7], "notify_owner": True,
-                                  "notify_groups": [], "notify_addresses": []}}
+                                  "notify_groups": [], "notify_addresses": [], "ics": True, "ics_term_end": False}}
     assert json.loads(render("sync.json.j2", cfg=config(mail=False)))["mailbox"] is None
     off = config({"mail_import": {"enabled": False}})
     assert json.loads(render("sync.json.j2", cfg=off))["mailbox"] is None
@@ -708,7 +709,7 @@ def test_paperless_unix_socket():
     von /admin, an CrowdSec und AppSec von Caddy vorbei (vorher 127.0.0.1:8010 für alle)."""
     tmpfiles = (ROOT / "share" / "tmpfiles" / "havora-dms.conf").read_text()
     assert [l for l in tmpfiles.splitlines() if l and not l.startswith("#")] == [
-        "d /run/havora-proxy/dms 0750 hv-dms hv-proxy -"]
+        "d /run/havora-proxy/dms 0750 hv-dms hv-proxy -", "d /run/havora-proxy/dms-calendar 0710 root hv-proxy -"]
     assert "share/tmpfiles/havora-dms.conf usr/lib/tmpfiles.d" in (ROOT / "debian" / "havora-dms.install").read_text()
     rundir = parse((ROOT / "debian" / "havora-dms.havora-dms-rundir.service").read_text())
     assert rundir["Service"]["Type"] == "oneshot" and rundir["Service"]["RemainAfterExit"] == "yes"

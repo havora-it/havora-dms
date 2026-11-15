@@ -50,6 +50,8 @@ exposure:
     if_internal:
       de: Paperless nur im Büro bzw. über VPN.
       en: Paperless only in the office or via VPN.
+    # /havora-calendar (Kalender-Feed, ab 0.9.0, Token in der Adresse) folgt
+    # dieser Einstellung (Entscheidung Thorsten 11.11.2026)
     paths:
       - path: /admin
         zone: internal
@@ -79,7 +81,8 @@ runtime_secrets: [dms_mailbox]
 healthchecks: [havora-dms-paperless, havora-dms-tika, havora-dms-gotenberg]
 # Dienste in havora status: Dokumentenarchiv (Container, Anmeldung per SSO,
 # Abgleich), Dokumentenarchiv Eingang (Eingangsordner, Postfach),
-# Dokumentenarchiv Verträge (letzter Lauf von havora contracts, Mailfehler)
+# Dokumentenarchiv Verträge (letzter Lauf von havora contracts, Mailfehler,
+# Kalender-Feed)
 status_checks:
   - run: bin/status
 # Mail (Benachrichtigungen aus Workflows, Teilen per Mail): ohne havora-mail
@@ -155,3 +158,6 @@ enable:
   # Fristen der Verträge (bin/contracts, täglich 06:30, root); mit
   # dms.contracts.enabled false läuft er und tut nichts
   - havora-dms-contracts.timer
+  # Kalender-Feed der Vertragsfristen (bin/calendar, alle 15 min, root); mit
+  # dms.contracts.ics false löscht er die Feeds und tut sonst nichts
+  - havora-dms-calendar.timer

@@ -16,6 +16,8 @@ Dokumentenarchiv Verträge (ab 0.8.0): letzter Lauf von havora contracts
 (havora-dms-contracts.timer, täglich) erfolgreich und nicht älter als 26
 Stunden, keine gescheiterten Erinnerungen; Metriken: Verträge, Fristen in den
 nächsten 90 Tagen. Abgeschaltet (dms.contracts.enabled false): OK.
+Dazu (ab 0.9.0) der Kalender-Feed (bin/calendar, alle 15 min): letzter Lauf
+gescheitert oder älter als 1 Stunde → WARN; Metrik feeds.
 Dokumentenarchiv Eingang: Dateien, die seit mehr als 30 Minuten im
 Eingangsordner liegen (Paperless hat sie nicht übernommen: Format,
 Fehler), und der Stand des Belegpostfachs aus dem Abgleich.
@@ -50,6 +52,8 @@ SYNC_CONFIG = os.environ.get("HAVORA_DMS_SYNC_CONFIG", "/etc/havora/dms-sync.jso
 STUCK_AFTER = 30 * 60
 # Timer täglich mit bis zu 20 min Versatz; nach 26 h fehlt ein Lauf
 CONTRACTS_MAX_AGE = 26 * 3600
+# Kalender-Feed alle 15 min; nach 1 h fehlen mehrere Läufe
+CALENDAR_MAX_AGE = 3600
 
 
 def now():
@@ -268,6 +272,38 @@ def read_contracts():
         return {"ok": False, "enabled": True, "error": f"contracts.json nicht lesbar ({e})"}
 
 
+def read_calendar():
+    try:
+        with open(os.path.join(STATE_DIR, "calendar.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        return {"ok": False, "enabled": True, "error": f"calendar.json nicht lesbar ({e})"}
+
+
+def calendar(state):
+    """(Zustand, Metriken, Text) des Kalender-Feeds; None ohne Lauf bzw. abgeschaltet."""
+    if state is None or state.get("enabled") is False:
+        return None
+    if not state.get("ok"):
+        return WARN, "", f"Kalender-Feed: Lauf gescheitert: {state.get('error', '?')} (journalctl -u havora-dms-calendar.service)"
+    metrics = f"feeds={int(state.get('feeds') or 0)}"
+    if (age(state.get("time")) or 0) > CALENDAR_MAX_AGE:
+        return WARN, metrics, f"Kalender-Feed: letzter Lauf {state.get('time')} (älter als 1 h, Timer havora-dms-calendar.timer?)"
+    return OK, metrics, f"Kalender-Feeds: {int(state.get('feeds') or 0)}"
+
+
+def with_calendar(result, cal):
+    if cal is None:
+        return result
+    worst, metrics, text = result
+    c_state, c_metrics, c_text = cal
+    if c_metrics:
+        metrics = f"{metrics}|{c_metrics}" if metrics else c_metrics
+    return max(worst, c_state), metrics, f"{text}; {c_text}"
+
+
 def contracts(state):
     """(Zustand, Metriken, Text) der Fristen der Verträge."""
     unit = "systemctl status havora-dms-contracts.service"
@@ -304,7 +340,7 @@ def main():
     line(s, "Dokumentenarchiv", "", text)
     s, metrics, text = intake(state, read_sync_config())
     line(s, "Dokumentenarchiv Eingang", metrics, text)
-    s, metrics, text = contracts(read_contracts())
+    s, metrics, text = with_calendar(contracts(read_contracts()), calendar(read_calendar()))
     line(s, "Dokumentenarchiv Verträge", metrics, text)
 
 

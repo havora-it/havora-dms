@@ -1,0 +1,14 @@
+[Unit]
+Description=Havora Workspace: Kalender-Feed der Vertragsfristen (ICS je Nutzer)
+After=havora-unlock.service havora-dms-sync.service havora-dms-contracts.service
+# Nur mit entsperrten Daten (Home von hv-dms) und eingerichtetem Modul
+ConditionPathIsMountPoint=/srv/hv/dms
+ConditionPathExists=/etc/havora/dms-sync.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/share/havora/modules/dms/bin/calendar run
+TimeoutStartSec=600
+# Tokens und Zustand neben denen des Abgleichs
+StateDirectory=havora-dms
+StateDirectoryMode=0700

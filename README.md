@@ -29,6 +29,7 @@ Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `hav
 | Quadlets | `havora-dms-paperless.container`; mit `dms.office.enabled` dazu `havora-dms-tika`, `havora-dms-gotenberg` |
 | Vertragsablage (ab 0.8.0): Dokumenttyp „Vertrag“, Felder der Laufzeit, Ansicht „Verträge, Kündigen bis < 90 Tage“ | Abgleich (`lib/paperless_setup.py`) |
 | Fristen der Verträge (`havora contracts`, täglich 06:30, root): Kündigen bis, Verlängerung, Erinnerung per Mail | `havora-dms-contracts.timer`, `module/bin/contracts` |
+| Kalender-Feed der Vertragsfristen (ICS je Nutzer mit Token, ab 0.9.0, alle 15 min, root) | `havora-dms-calendar.timer`, `module/bin/calendar` |
 | Dienste in `havora status`: „Dokumentenarchiv“, „Dokumentenarchiv Eingang“, „Dokumentenarchiv Verträge“ | `module/bin/status` |
 
 ## Antwortdatei
@@ -51,6 +52,8 @@ dms:
     notify_owner: true               # Eigentümer des Vertragsdokuments (Mailadresse aus dem SSO)
     notify_groups: []                # zusätzlich alle Mitglieder dieser Gruppen (AD, in Paperless bei der Anmeldung übernommen)
     notify_addresses: []             # zusätzliche Mailadressen
+    ics: true                        # Kalender-Feed der Fristen je Nutzer (ab 0.9.0), erreichbar wie dms.web
+    ics_term_end: false              # im Feed auch das Laufzeitende
 ```
 
 Adresse: `dms.<domain.primary>`, übersteuerbar mit `domain.hostnames.dms`.
@@ -92,6 +95,7 @@ Vertragsverwaltung im Basispaket (Entscheidung Thorsten 11.11.2026, Recherche `r
 | Verlängerung | Auswahl | keine, um 1 Monat, um 12 Monate, um 24 Monate, unbefristet |
 | Kündigen bis | Datum (berechnet) | – |
 | Vertragsstatus | Auswahl | Entwurf, Freigabe, aktiv, gekündigt, beendet |
+| Gewährleistung/Garantie bis (ab 0.9.0) | Datum | an jedem Dokument (z. B. Kaufbeleg, Rechnung): Erinnerung und Termin im Kalender-Feed |
 | Ansicht „Verträge, Kündigen bis < 90 Tage“ | Typ Vertrag, Kündigen bis zwischen heute und in 90 Tagen (relativ, wertet Paperless bei jedem Aufruf aus), sortiert nach Kündigen bis | ohne Eigentümer: für alle sichtbar |
 
 Schnittstelle sind Namen und Optionstexte: Die Brücke von havora-sign und `havora contracts` suchen Optionen über den Text. Optionen im Format `{"id", "label"}`, IDs höchstens 16 Zeichen (Paperless speichert den Wert in `value_select`, `varchar(16)`); längere IDs einer frühen Fassung von havora-sign kann kein Dokument tragen, der Abgleich ersetzt sie. Weitere Optionen (z. B. „2 Wochen“, „um 6 Monate“) dürfen Nutzer in Paperless ergänzen; `havora contracts` versteht `N Monat(e)`/`N Woche(n)` mit „zum Monatsende“/„zum Quartalsende“ und `um N Monat(e)`. Die Ansicht legt jeder Nutzer bei Bedarf selbst aufs Dashboard (Paperless speichert das je Nutzer).
@@ -101,11 +105,43 @@ Schnittstelle sind Namen und Optionstexte: Die Brücke von havora-sign und `havo
 1. **Fortschreiben:** Verlängerung „um N Monate“, Laufzeitende vor heute und Status aktiv oder leer → Laufzeitende um N Monate weiter, so oft wie nötig; die früheren Enden stehen als Notiz am Dokument („Bisheriges Laufzeitende: …“).
 2. **Kündigen bis** = Laufzeitende minus Frist: gleicher Tag N Monate früher, fehlender Tag → Monatsletzter; endet die Laufzeit am Monatsletzten, ist auch der Stichtag ein Monatsletzter (3 Monate zum 30.06. → 31.03.). „zum Monatsende“/„zum Quartalsende“: Die Kündigung muss zu einem Monats- bzw. Quartalsende wirken, das nicht nach dem Laufzeitende liegt (Laufzeitende 15.11., 3 Monate zum Quartalsende → wirkt zum 30.09., kündigen bis 30.06.). Fehlen Laufzeitende oder Frist, bleibt ein von Hand eingetragenes „Kündigen bis“ stehen (und erinnert); sonst überschreibt der Timer es.
 3. **Unbefristet:** Bis zum Laufzeitende wie oben; danach läuft der Vertrag auf unbestimmte Zeit und ist jederzeit mit der Frist kündbar: „Kündigen bis“ wird geleert (einmal Notiz), keine Erinnerung.
-4. **Erinnerung** per Mail, sobald eine Stufe aus `reminder_days` erreicht ist (je Frist und Stufe einmal; ist beim ersten Lauf schon eine spätere Stufe erreicht, nur eine Mail). Empfänger: Eigentümer des Dokuments, Mitglieder von `notify_groups`, `notify_addresses`; ohne jeden Empfänger die Mitglieder von `dms.access.admin_group`. Versand über die SMTP-Einstellungen von Paperless (Konto des Moduls, ohne havora-mail über `smtp`). Status gekündigt, beendet, Entwurf oder Freigabe: weder fortschreiben noch erinnern. Gescheiterte Mails versucht der nächste Lauf erneut.
+4. **Erinnerung** per Mail, sobald eine Stufe aus `reminder_days` erreicht ist (je Frist und Stufe einmal; ist beim ersten Lauf schon eine spätere Stufe erreicht, nur eine Mail). Empfänger (ab 0.9.0): der Eigentümer des Dokuments und die Mitglieder aller Gruppen mit **Bearbeitungsrecht an diesem Dokument** (aus dem AD abgeglichene Gruppen, z. B. eine Abteilung), je Nutzer eine eigene Mail mit seiner Kalender-Adresse. Nur wenn ein Vertrag weder Eigentümer noch solche Gruppen hat, gelten `notify_groups` und `notify_addresses` (gemeinsam, ohne Token); ohne jeden Empfänger die Mitglieder von `dms.access.admin_group`. Versand über die SMTP-Einstellungen von Paperless (Konto des Moduls, ohne havora-mail über `smtp`). Status gekündigt, beendet, Entwurf oder Freigabe: weder fortschreiben noch erinnern. Gescheiterte Mails versucht der nächste Lauf erneut.
+5. **Gewährleistung/Garantie bis** (ab 0.9.0, jedes Dokument mit dem Feld, nicht nur Verträge): Erinnerung mit denselben Stufen und Empfängern, eigener Versandstand (`w<dok>:<datum>:<stufe>[:<empfänger>]`).
 
 Warum eigener Versand statt Paperless-Workflow „Scheduled“ (geprüft am Code von 3.4.1, `documents/tasks.py: check_scheduled_workflows`): Ein nicht wiederkehrender Workflow läuft je Dokument nur einmal (`WorkflowRun`), nach dem Fortschreiben gäbe es für die nächste Periode keine Erinnerung mehr; ein wiederkehrender erinnert stur alle N Tage. Die Mail-Aktion kennt nur feste Empfänger (`to`, kein Platzhalter für den Eigentümer), und neu erfasste Verträge mit Frist in der Vergangenheit (bis 365 Tage) lösten sofort aus. Der eigene Lauf merkt sich verschickte Erinnerungen je Dokument, Frist und Stufe (`/var/lib/havora-dms/contracts-sent.json`).
 
 **Keine Rechtsberatung:** Die Fristberechnung ist eine Hilfe aus den eingetragenen Angaben. Maßgeblich sind der Vertrag und der Zugang der Kündigung beim Vertragspartner; Sonderregeln (z. B. Verbraucherverträge, Feiertage, Zugang am Wochenende) bildet sie nicht ab. Der Hinweis steht auch in jeder Erinnerung.
+
+## Kalender-Feed der Vertragsfristen (ab 0.9.0)
+
+Jeder Nutzer kann die Fristen seiner Verträge als Kalender abonnieren (Thunderbird, iOS/macOS, Android mit ICSx⁵ bzw. DAVx⁵, Outlook). Der Feed enthält je aktivem Vertrag (Typ „Vertrag“, Status nicht Entwurf, Freigabe, gekündigt, beendet; „Kündigen bis“ gesetzt) einen ganztägigen Termin **„Kündigen bis: <Titel> (<Vertragspartner>)“** mit Erinnerungen nach `dms.contracts.reminder_days` (VALARM jeweils 9 Uhr, N Tage vorher), mit `ics_term_end` zusätzlich **„Laufzeitende: …“** ohne Erinnerung, und für jedes Dokument mit „Gewährleistung/Garantie bis“ den Termin **„Gewährleistung endet: …“** mit Erinnerungen. Der Kalender zeigt alles mit Leserecht; Mails gehen nur an Eigentümer und Gruppen mit Bearbeitungsrecht. Die Beschreibung nennt Vertragspartner, Nummer, Laufzeit, Frist und den Link zum Dokument in Paperless. Nur Verträge, die der Nutzer in Paperless sehen darf (Eigentümer, ohne Eigentümer, Recht „ansehen“ für ihn oder seine Gruppen; Superuser alle).
+
+**Adresse und Token:** `https://dms.<domain>/havora-calendar/<token>.ics`, ein persönliches Token je Nutzer (32 Byte Zufall). Ausgeben bzw. sperren als root:
+
+```
+/usr/share/havora/modules/dms/bin/calendar issue <nutzer>        # Adresse anzeigen (legt das Token beim ersten Mal an)
+/usr/share/havora/modules/dms/bin/calendar issue <nutzer> --new  # neues Token, altes sofort ungültig
+/usr/share/havora/modules/dms/bin/calendar revoke <nutzer>       # Token löschen, Feed sofort weg
+/usr/share/havora/modules/dms/bin/calendar list                  # Nutzer, Kurzkennung, angelegt, Feed vorhanden
+```
+
+Nutzername wie in Paperless (= AD-Anmeldename). **Erinnerungsmails** von `havora contracts` gehen einzeln an jeden Paperless-Nutzer (Eigentümer, Mitglieder von `notify_groups` bzw. der Rückfallgruppe) und enthalten dessen persönliche Kalender-Adresse; fehlt das Token, legt der Versand es an (Feed spätestens mit dem nächsten Lauf des Timers). `notify_addresses` bekommen eine gemeinsame Mail **ohne** Token; eine Adresse, die schon als Nutzer eine eigene Mail bekommt, nicht noch einmal. Der Versandstand wird je Empfänger gemerkt (`contracts-sent.json`: Dokument, Frist, Stufe, Empfänger): Nach einem Teilfehler schickt der nächste Lauf nur die fehlenden Mails, niemand bekommt eine doppelt; als erledigt gilt die Stufe, wenn alle raus sind. Die Tokens liegen in `/var/lib/havora-dms/calendar-tokens.json` (0600 root); im Journal und in `list` steht nie ein Token, nur `issue` zeigt die Adresse auf dem Terminal.
+
+**Warum Token in der Adresse statt Basic Auth mit Geräte-Passwort:** Alle verbreiteten Kalender abonnieren eine Adresse ohne Zusatzschritt; Basic Auth bei einem reinen ICS-Abo können iOS (Abo-Kalender) und Google Kalender nicht bzw. nur umständlich, Thunderbird und ICSx⁵ fragen getrennt nach. Ein Geräte-Passwort bräuchte außerdem eine eigene Prüfung (Paperless kennt für SSO-Konten kein Passwort) und damit einen Dienst statt statischer Dateien. Das Token kann nur Fristen lesen, sonst nichts, ist je Nutzer widerrufbar und nur so erreichbar wie das Archiv selbst.
+
+**Umsetzung (statische Dateien statt eigenem Dienst):** `bin/calendar` (`havora-dms-calendar.timer`, alle 15 min, root) liest per `podman exec` mit `lib/calendar_job.py` die aktiven Verträge und je Nutzer die sichtbaren aus Paperless (nur lesend), baut die Feeds (`lib/havora_calendar.py`, RFC 5545: CRLF, Faltung bei 75 Oktetten ohne geteilte UTF-8-Zeichen, Escaping, `UID` je Vertrag, Art und Datum, `DTSTAMP` = letzte Änderung des Dokuments) und schreibt sie nach `/run/havora-proxy/dms-calendar/<token>.ics` (Verzeichnis 0710 root:hv-proxy, Dateien 0640: Caddy kann sie öffnen, nicht auflisten; nur bei Änderung). Caddy liefert sie aus (`file_server`, `text/calendar`). Kein zusätzlicher Prozess, Port oder Container, also auch kein eigener Healthcheck; der Zustand steht in `/var/lib/havora-dms/calendar.json` und im Dienst „Dokumentenarchiv Verträge“ von `havora status` (WARN bei gescheitertem oder über 1 h altem Lauf, Metrik `feeds`). `/run` ist nach dem Neustart leer; der Timer erzeugt die Feeds nach 6 min neu.
+
+**Zugriff:** Der Pfad `/havora-calendar` folgt `dms.web` (Entscheidung Thorsten 11.11.2026: der Kalender folgt dem Archiv): intern (Standard) nur im Büro bzw. über VPN, mit `havora exposure set dms.web public` auch von außen, dann allein durch das Token geschützt (kein SSO, das können Kalender nicht). Caddy schreibt für diesen Pfad kein Zugriffsprotokoll (`log_skip`), damit Tokens nicht im Journal landen; Fehler 4xx protokolliert es nur auf Stufe DEBUG. Andere Dateinamen als Tokens: 404.
+
+**Offboarding:** Gesperrte AD-Konten setzt der Abgleich (alle 15 min) in Paperless auf inaktiv und merkt sie in `locked.json`; `bin/calendar` löscht deren Feeds sofort (auch, wenn Paperless gerade nicht läuft) und erzeugt für inaktive oder unbekannte Nutzer keine. Das Token bleibt gespeichert und gilt wieder, wenn das Konto freigegeben ist; endgültig mit `revoke`.
+
+**Abonnieren** (Nutzer-Doku in freehold-docs, `handbuch/nutzer/dokumentenarchiv.md`): Adresse aus der Erinnerungsmail oder vom Admin; abrufbar wie das Archiv (intern nur im Büro bzw. über VPN):
+- **Thunderbird:** Kalender → Neuer Kalender → Im Netzwerk → Adresse einfügen, „Offline-Unterstützung“ an, Aktualisierung z. B. 60 min.
+- **iPhone/iPad:** Einstellungen → Kalender → Accounts → Account hinzufügen → Andere → Kalenderabo hinzufügen → Adresse; macOS: Kalender → Ablage → Neues Kalenderabonnement.
+- **Android:** ICSx⁵ (F-Droid/Play Store) → + → Adresse, ohne Anmeldung; mit DAVx⁵ unter „Webcal“ genauso.
+- Erinnerungen kommen aus dem Feed; manche Programme (iOS-Abos) zeigen Erinnerungen aus Abos nur, wenn „Warnhinweise entfernen“ aus ist.
+
+Mit `dms.contracts.ics: false` löscht der nächste Lauf alle Feeds (Tokens bleiben).
 
 ## Ablage, Aufbewahrung, Export
 
@@ -138,7 +174,7 @@ Nur, was Paperless per Einstellung erlaubt, ohne Patch: `PAPERLESS_APP_TITLE` (`
 
 - **Dokumentenarchiv:** Container aktiv, Anmeldeseite (über den Unix-Socket) nur mit Anmeldung über Authelia (kein Passwortfeld), letzter Abgleich erfolgreich und jünger als 2 Stunden.
 - **Dokumentenarchiv Eingang:** Dateien, die seit über 30 Minuten im Eingangsordner liegen (nicht übernommen) → WARN mit Namen; Stand des Belegpostfachs.
-- **Dokumentenarchiv Verträge:** letzter Lauf von `havora contracts` erfolgreich und jünger als 26 Stunden, keine gescheiterten Erinnerungen (kein SMTP, kein Empfänger, Mailserver) → sonst WARN; nicht auswertbare Optionen im Text. Metriken `contracts`, `upcoming` (Fristen in den nächsten 90 Tagen). Abgeschaltet: OK.
+- **Dokumentenarchiv Verträge:** letzter Lauf von `havora contracts` erfolgreich und jünger als 26 Stunden, keine gescheiterten Erinnerungen (kein SMTP, kein Empfänger, Mailserver) → sonst WARN; nicht auswertbare Optionen im Text. Metriken `contracts`, `upcoming` (Fristen in den nächsten 90 Tagen). Abgeschaltet: OK. Dazu der Kalender-Feed (ab 0.9.0): letzter Lauf gescheitert oder älter als 1 h → WARN, Metrik `feeds`.
 
 ## Speicher (gemessen)
 
@@ -158,7 +194,9 @@ Folgeaufgaben:
 - **Freigabe des Belegpostfachs für `havora-dms-belege` (havora-mail):** havora-mail kennt bisher nur Gruppen mit `mail` als gemeinsame Postfächer (Gruppenkonto, „Shared Folders/<gruppe>“). Das Belegpostfach ist ein Nutzerkonto, weil Paperless sich per IMAP mit Geräte-Passwort anmelden muss; ein Gruppenkonto kann das nicht. Nötig ist eine Freigabe eines Postfachs für eine AD-Gruppe (JMAP `shareWith` am Mailbox-Objekt, wie beim Firmenadressbuch) über eine Schnittstelle von havora-mail (z. B. `mail_shares` im Modulvertrag oder `havora-mail share`). Bis dahin bindet ein Verantwortlicher das Postfach mit einem eigenen Geräte-Passwort für `belege@` ein (`havora-mail device-password belege@<domain>`).
 - **Scanner per SMB („Scan to Folder“):** eigenes Modul havora-files (Freigabe `scan`, Entscheidung 2026-11-02), nicht hier; Geräte nur mit SMB1 schicken an `belege@<domain>`.
 
-- **`havora contracts` als Unterbefehl der CLI:** havora-core kennt keine Befehle aus Modulen; bis dahin `systemctl start havora-dms-contracts.service` bzw. `/usr/share/havora/modules/dms/bin/contracts`. Optional ein ICS-Feed der Fristen für den Kalender (Recherche 4.2).
+- **`havora contracts` als Unterbefehl der CLI:** havora-core kennt keine Befehle aus Modulen; bis dahin `systemctl start havora-dms-contracts.service` bzw. `/usr/share/havora/modules/dms/bin/contracts`.
+- **Vorgemerkt (nicht gebaut):** Termine optional in einen Gruppenkalender von Stalwart (havora-mail) schreiben, z. B. je Abteilung.
+- **Kalender-Feed:** Adresse kommt mit der ersten Erinnerungsmail bzw. per Admin-CLI; Anzeige im Portal fehlt noch.
 
 Weiter offen (ADR 0029): Eingang aus einer OpenCloud-Freigabe, Geräte-Passwort nur für IMAP, logische Sicherung (Export) als Timer, Prüfsummen der Originale.
 
