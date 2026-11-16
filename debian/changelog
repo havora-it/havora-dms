@@ -1,3 +1,13 @@
+havora-dms (0.10.0) unstable; urgency=medium
+
+  * module.yaml: tier standard (Standard, ADR 0045) statt optional.
+    Bisher optional: Auf bestehenden Servern bleibt ein installiertes, aber
+    nicht eingeschaltetes Modul aus (havora-core trägt es beim nächsten
+    apply in modules.disabled ein); ein eingeschaltetes bleibt an.
+  * Depends: havora-core (>= 0.138.0) für die neuen Werte von tier.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 16 Nov 2026 10:58:50 +0100
+
 havora-dms (0.9.0) unstable; urgency=medium
 
   * Kalender-Feed der Vertragsfristen (ICS, RFC 5545) je Nutzer:
