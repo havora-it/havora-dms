@@ -9,7 +9,7 @@
 name: dms
 package: havora-dms
 # Zusatzmodul: havora module enable dms
-tier: optional
+tier: standard
 user: hv-dms
 datasets:
   # Home: Umgebung, Podman-Speicher (Image ~2,5 GB), Export
