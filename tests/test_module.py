@@ -107,7 +107,7 @@ RULES = ("Notify=healthy", "HealthOnFailure=kill", "Restart=on-failure", "Restar
 
 # --- Vertrag und Schema -----------------------------------------------------
 def test_module_contract():
-    assert META["name"] == "dms" and META["package"] == "havora-dms" and META["tier"] == "optional"
+    assert META["name"] == "dms" and META["package"] == "havora-dms" and META["tier"] == "standard"
     assert META["user"] == "hv-dms" and META["requires"] == ["host", "identity", "proxy", "db", "valkey"]
     datasets = {d["name"]: d.get("properties", {}) for d in META["datasets"]}
     assert datasets == {"dms": {}, "dms/data": {}, "dms/media": {"recordsize": "1M"}, "dms/consume": {}}
@@ -162,7 +162,7 @@ def test_debian_depends_shared_services():
     control = (ROOT / "debian" / "control").read_text()
     depends = re.search(r"^Depends:(.*(?:\n .*)*)", control, re.M).group(1)
     assert "havora-postgres (>= 0.4.0)" in depends and "havora-valkey (>= 0.1.0)" in depends
-    assert "havora-core (>= 0.120.0)" in depends   # runtime_secrets (0.89.0), exposure (0.120.0)
+    assert "havora-core (>= 0.138.0)" in depends   # runtime_secrets (0.89.0), exposure (0.120.0), tier (0.138.0)
     assert "havora-proxy (>= 0.24.0)" in depends   # havora-only-internal für /admin
     assert "havora-db" not in depends
 
