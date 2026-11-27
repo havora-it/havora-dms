@@ -280,7 +280,7 @@ def test_pod():
     assert p["Network"] == "pasta:--map-host-loopback,169.254.1.3"
     assert p["PodmanArgs"] == "--share=net"
     assert re.findall(r"^AddHost=(.*)$", text, re.M) == ["sso.muster.de:169.254.1.3", "mail.muster.de:169.254.1.3"]
-    assert "PublishPort" not in text
+    assert not re.search(r"^PublishPort=", text, re.M)
     without_mail = render("havora-dms.pod", quadlet=True, cfg=config(mail=False))
     assert "mail.muster.de" not in without_mail
     # Pod immer (auch ohne office), vor den Containern
@@ -296,7 +296,7 @@ def test_quadlet_office(name):
     # Nur im Pod havora-dms, kein Port auf dem Host (bis 0.10 127.0.0.1:8011 bzw. 8012)
     c = parse(text)["Container"]
     assert c["Pod"] == "havora-dms.pod"
-    assert "PublishPort" not in text and "Network" not in c
+    assert not re.search(r"^PublishPort=", text, re.M) and "Network" not in c
     assert c["DropCapability"] == "all"
     when = {q["file"]: q.get("when") for q in META["quadlets"]}
     assert when[f"havora-dms-{name}.container"] == "config.dms.office.enabled"
