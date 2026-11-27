@@ -1,3 +1,24 @@
+havora-dms (0.11.0) unstable; urgency=high
+
+  * Tika und Gotenberg nur noch im Pod havora-dms (ADR 0037, Punkt 10d):
+    Paperless, Tika und Gotenberg teilen einen Netz-Namespace
+    (PodmanArgs=--share=net), kein PublishPort mehr. Bis 0.10 lagen sie
+    auf 127.0.0.1:8011 bzw. 8012, ohne Anmeldung für jeden lokalen Prozess
+    offen (u. a. DoS über die Markdown-Routen von Gotenberg 8.x,
+    GHSA-2m5g-g83x-jqp7); Gotenberg bleibt auf 8.40, bis Paperless-ngx
+    Gotenberg 9 unterstützt (Entscheidung 27.11.).
+  * Neues Quadlet havora-dms.pod (pasta mit 169.254.1.3, Namen sso./mail.
+    aus AddHost, vorher im Container von Paperless); Paperless erreicht
+    Tika unter 127.0.0.1:9998 und Gotenberg unter 127.0.0.1:3000
+    (PAPERLESS_TIKA_ENDPOINT, PAPERLESS_TIKA_GOTENBERG_ENDPOINT).
+  * Update: havora apply legt den Pod an und startet die Container darin
+    neu; die alten Ports verschwinden damit.
+  * VM-E2E mit dms.office.enabled: .docx, .odt und .eml (nur HTML) über
+    den Eingangsordner, Text (Tika) durchsuchbar, Archiv-PDF (Gotenberg);
+    Tika und Gotenberg vom Host nicht erreichbar, auch nach dem Neustart.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 27 Nov 2026 23:07:20 +0100
+
 havora-dms (0.10.0) unstable; urgency=medium
 
   * module.yaml: tier standard (Standard, ADR 0045) statt optional.

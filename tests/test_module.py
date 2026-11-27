@@ -236,8 +236,9 @@ def test_env_smtp_and_office():
     env = env_lines(render("paperless.env.j2", cfg=config({"office": {"enabled": True}}, mail=False)))
     assert env["PAPERLESS_EMAIL_HOST"] == "smtp.example.net"
     assert env["PAPERLESS_TIKA_ENABLED"] == "true"
-    assert env["PAPERLESS_TIKA_ENDPOINT"] == "http://169.254.1.3:8011"
-    assert env["PAPERLESS_TIKA_GOTENBERG_ENDPOINT"] == "http://169.254.1.3:8012"
+    # Tika und Gotenberg im Pod havora-dms (gemeinsames Netz), nicht mehr über den Host (ab 0.11.0)
+    assert env["PAPERLESS_TIKA_ENDPOINT"] == "http://127.0.0.1:9998"
+    assert env["PAPERLESS_TIKA_GOTENBERG_ENDPOINT"] == "http://127.0.0.1:3000"
 
 
 def test_env_rejects_newline():
@@ -256,8 +257,9 @@ def test_quadlet_paperless():
     assert c["ContainerName"] == "havora-dms-paperless"
     # Kein Port auf dem Host, nur der Unix-Socket für Caddy (ab 0.6.0, ADR 0037)
     assert re.findall(r"^PublishPort=(.*)$", text, re.M) == []
-    assert c["Network"] == "pasta:--map-host-loopback,169.254.1.3"
-    assert re.findall(r"^AddHost=(.*)$", text, re.M) == ["sso.muster.de:169.254.1.3", "mail.muster.de:169.254.1.3"]
+    # Netz und Namen kommen vom Pod havora-dms (ab 0.11.0)
+    assert c["Pod"] == "havora-dms.pod"
+    assert "Network" not in c and "AddHost" not in c and "DNS" not in c
     assert c["DropCapability"] == "all" and "AddCapability" not in c and c["ReadOnly"] == "true"
     assert "Volume=%h/scratch:/scratch" in text
     assert c["NoNewPrivileges"] == "true" and c["LogOpt"] == "tag=paperless-ngx"
@@ -267,17 +269,35 @@ def test_quadlet_paperless():
     assert q["Unit"]["ConditionPathIsMountPoint"]  # data, media, consume
     assert text.count("ConditionPathIsMountPoint=") == 3
     assert s["MemoryMax"] == "1536M" and "geheim-" not in text
-    without_mail = render("havora-dms-paperless.container", quadlet=True, cfg=config(mail=False))
+
+
+def test_pod():
+    """Gemeinsames Netz von Paperless, Tika und Gotenberg (ab 0.11.0, ADR 0037): pasta mit
+    Loopback des Hosts unter 169.254.1.3, kein Port auf dem Host."""
+    text = render("havora-dms.pod", quadlet=True)
+    p = parse(text)["Pod"]
+    assert p["PodName"] == "havora-dms"
+    assert p["Network"] == "pasta:--map-host-loopback,169.254.1.3"
+    assert p["PodmanArgs"] == "--share=net"
+    assert re.findall(r"^AddHost=(.*)$", text, re.M) == ["sso.muster.de:169.254.1.3", "mail.muster.de:169.254.1.3"]
+    assert "PublishPort" not in text
+    without_mail = render("havora-dms.pod", quadlet=True, cfg=config(mail=False))
     assert "mail.muster.de" not in without_mail
+    # Pod immer (auch ohne office), vor den Containern
+    entries = [q["file"] for q in META["quadlets"]]
+    assert entries[0] == "havora-dms.pod" and "when" not in META["quadlets"][0]
 
 
-@pytest.mark.parametrize("name,port", [("tika", "8011:9998"), ("gotenberg", "8012:3000")])
-def test_quadlet_office(name, port):
+@pytest.mark.parametrize("name", ["tika", "gotenberg"])
+def test_quadlet_office(name):
     text = render(f"havora-dms-{name}.container", quadlet=True)
     for rule in RULES:
         assert rule in text, rule
-    assert re.findall(r"^PublishPort=(.*)$", text, re.M) == [f"127.0.0.1:{port}/tcp"]
-    assert parse(text)["Container"]["DropCapability"] == "all"
+    # Nur im Pod havora-dms, kein Port auf dem Host (bis 0.10 127.0.0.1:8011 bzw. 8012)
+    c = parse(text)["Container"]
+    assert c["Pod"] == "havora-dms.pod"
+    assert "PublishPort" not in text and "Network" not in c
+    assert c["DropCapability"] == "all"
     when = {q["file"]: q.get("when") for q in META["quadlets"]}
     assert when[f"havora-dms-{name}.container"] == "config.dms.office.enabled"
 

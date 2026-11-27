@@ -144,6 +144,9 @@ files:
     check: [crowdsec, -c, /etc/crowdsec/config.yaml, -t, -error]
     reload: [havora-crowdsec-sync.service, crowdsec.service]
 quadlets:
+  # Gemeinsames Netz (ab 0.11.0, ADR 0037): Paperless, Tika und Gotenberg in
+  # einem Netz-Namespace; Tika und Gotenberg ohne Port auf dem Host
+  - file: havora-dms.pod
   - file: havora-dms-paperless.container
   - file: havora-dms-tika.container
     when: "config.dms.office.enabled"
