@@ -295,17 +295,20 @@ def step_consume(word):
     print(f"MESSUNG Eingangsordner bis durchsuchbar: {seconds:.0f} s")
 
 
-def step_search(user, word):
-    """Volltextsuche als angemeldeter Nutzer findet das Kennwort aus der OCR."""
+def step_search(user, *words):
+    """Volltextsuche als angemeldeter Nutzer findet die Kennwörter (eine Anmeldung für alle:
+    mehrere Anmeldungen kurz hintereinander verwenden denselben TOTP-Code, Authelia sperrt)."""
     browser = login(user)
-    for _ in range(24):
-        result = api(browser, f"/api/documents/?query={urllib.parse.quote(word)}")
-        if result.get("count", 0) > 0:
-            title = result["results"][0].get("title")
-            print(f"OK Volltextsuche nach {word!r} als {user}: {result['count']} Treffer ({title})")
-            return
-        time.sleep(5)
-    fail(f"Volltextsuche nach {word!r} ohne Treffer")
+    for word in words:
+        for _ in range(24):
+            result = api(browser, f"/api/documents/?query={urllib.parse.quote(word)}")
+            if result.get("count", 0) > 0:
+                title = result["results"][0].get("title")
+                print(f"OK Volltextsuche nach {word!r} als {user}: {result['count']} Treffer ({title})")
+                break
+            time.sleep(5)
+        else:
+            fail(f"Volltextsuche nach {word!r} ohne Treffer")
 
 
 def make_docx(lines):
