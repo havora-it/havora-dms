@@ -18,6 +18,14 @@ havora-dms (0.11.0) unstable; urgency=high
     Tika und Gotenberg vom Host nicht erreichbar, auch nach dem Neustart.
 
  -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 27 Nov 2026 23:07:20 +0100
+havora-dms (0.10.1) unstable; urgency=high
+
+  * Gotenberg-Linie 8.39 → 8.40 (Sicherheit): 8.40.0 behebt u. a. die
+    kritische GHSA-cfqv-cv4g-hw85 sowie GHSA-frhv-f8pq-h8g2 und
+    GHSA-r77c-ghhj-665p; den Fix gibt es nur in der neuen Linie.
+    Image aus freehold-images#58.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 27 Nov 2026 22:06:16 +0100
 
 havora-dms (0.10.0) unstable; urgency=medium
 
