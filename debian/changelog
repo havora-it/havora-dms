@@ -1,3 +1,13 @@
+havora-dms (0.10.2) unstable; urgency=high
+
+  * Gotenberg: --chromium-allow-list mit ^ verankert (^file:///tmp/.*).
+    Unverankert passte das Muster auch auf http-URLs, die file:///tmp/
+    nur enthalten (etwa im Query); Chromium hat solche Bilder aus dem
+    HTML einer Mail abgerufen (SSRF, auf pvebuild mit 8.40.0 belegt).
+    Gotenberg 9 warnt beim Start vor unverankerten Einträgen.
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Fri, 27 Nov 2026 23:00:00 +0100
+
 havora-dms (0.10.1) unstable; urgency=high
 
   * Gotenberg-Linie 8.39 → 8.40 (Sicherheit): 8.40.0 behebt u. a. die
