@@ -304,7 +304,9 @@ def test_quadlet_office(name):
 
 def test_gotenberg_restricted():
     c = parse(render("havora-dms-gotenberg.container", quadlet=True))["Container"]
-    assert "--chromium-disable-javascript=true" in c["Exec"] and "--chromium-allow-list=file:///tmp/.*" in c["Exec"]
+    assert "--chromium-disable-javascript=true" in c["Exec"]
+    # verankert: unverankert ließe Chromium jede URL abrufen, die file:///tmp/ enthält
+    assert "--chromium-allow-list=^file:///tmp/.*" in c["Exec"].split()
 
 
 # --- Proxy, CrowdSec, Abgleich ---------------------------------------------

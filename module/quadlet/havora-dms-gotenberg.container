@@ -4,7 +4,9 @@
 # ist kein Port veröffentlicht (bis 0.10 127.0.0.1:8012, ohne Anmeldung für
 # jeden lokalen Prozess offen).
 # Chromium ohne JavaScript und nur für lokale Dateien (keine Abrufe aus
-# Mails heraus).
+# Mails heraus). Die Allow-List ist mit ^ verankert: Unverankert passt
+# file:///tmp/ irgendwo in der URL, und eine http-URL mit diesem Text im
+# Query würde abgerufen (SSRF aus dem HTML einer Mail).
 [Unit]
 Description=Havora: Dokumentenarchiv – Umwandlung nach PDF (Gotenberg)
 After=network-online.target
@@ -13,7 +15,7 @@ After=network-online.target
 Image=registry.havora-it.de/havora-dms/gotenberg:8.40
 ContainerName=havora-dms-gotenberg
 Pod=havora-dms.pod
-Exec=gotenberg --chromium-disable-javascript=true --chromium-allow-list=file:///tmp/.* --log-level=warn
+Exec=gotenberg --chromium-disable-javascript=true --chromium-allow-list=^file:///tmp/.* --log-level=warn
 NoNewPrivileges=true
 DropCapability=all
 LogDriver=journald
