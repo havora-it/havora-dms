@@ -7,7 +7,7 @@ Description=Havora: Dokumentenarchiv – Umwandlung nach PDF (Gotenberg)
 After=network-online.target
 
 [Container]
-Image=registry.havora-it.de/havora-dms/gotenberg:8.39
+Image=registry.havora-it.de/havora-dms/gotenberg:8.40
 ContainerName=havora-dms-gotenberg
 PublishPort=127.0.0.1:8012:3000/tcp
 Exec=gotenberg --chromium-disable-javascript=true --chromium-allow-list=file:///tmp/.* --log-level=warn
