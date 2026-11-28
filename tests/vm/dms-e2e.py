@@ -26,7 +26,10 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import zipfile
+from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 ROOT_PEM = "/root/e2e-acme-root.pem"
 ADDR = os.environ.get("DMS_ADDR", "192.0.2.1")
@@ -292,17 +295,122 @@ def step_consume(word):
     print(f"MESSUNG Eingangsordner bis durchsuchbar: {seconds:.0f} s")
 
 
-def step_search(user, word):
-    """Volltextsuche als angemeldeter Nutzer findet das Kennwort aus der OCR."""
+def step_search(user, *words):
+    """Volltextsuche als angemeldeter Nutzer findet die Kennwörter (eine Anmeldung für alle:
+    mehrere Anmeldungen kurz hintereinander verwenden denselben TOTP-Code, Authelia sperrt)."""
     browser = login(user)
-    for _ in range(24):
-        result = api(browser, f"/api/documents/?query={urllib.parse.quote(word)}")
-        if result.get("count", 0) > 0:
-            title = result["results"][0].get("title")
-            print(f"OK Volltextsuche nach {word!r} als {user}: {result['count']} Treffer ({title})")
-            return
-        time.sleep(5)
-    fail(f"Volltextsuche nach {word!r} ohne Treffer")
+    for word in words:
+        for _ in range(24):
+            result = api(browser, f"/api/documents/?query={urllib.parse.quote(word)}")
+            if result.get("count", 0) > 0:
+                title = result["results"][0].get("title")
+                print(f"OK Volltextsuche nach {word!r} als {user}: {result['count']} Treffer ({title})")
+                break
+            time.sleep(5)
+        else:
+            fail(f"Volltextsuche nach {word!r} ohne Treffer")
+
+
+def make_docx(lines):
+    """Kleinstes Word-Dokument (OOXML): [Content_Types].xml zuerst, danach word/ (Kennung für libmagic)."""
+    xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    parts = {
+        "[Content_Types].xml": xml + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.'
+        'wordprocessingml.document.main+xml"/></Types>',
+        "word/document.xml": xml + '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/'
+        'main"><w:body>' + "".join(f"<w:p><w:r><w:t>{escape(line)}</w:t></w:r></w:p>" for line in lines)
+        + "</w:body></w:document>",
+        "_rels/.rels": xml + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+        'officeDocument" Target="word/document.xml"/></Relationships>',
+    }
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in parts.items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+def make_odt(lines):
+    """Kleinstes ODF-Textdokument: mimetype zuerst und unkomprimiert (Kennung für libmagic)."""
+    xml = '<?xml version="1.0" encoding="UTF-8"?>'
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/vnd.oasis.opendocument.text",
+                   compress_type=zipfile.ZIP_STORED)
+        z.writestr("META-INF/manifest.xml", xml + '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:'
+                   'opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry '
+                   'manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>'
+                   '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+                   '</manifest:manifest>', compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("content.xml", xml + '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:'
+                   'xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+                   'office:version="1.2"><office:body><office:text>'
+                   + "".join(f"<text:p>{escape(line)}</text:p>" for line in lines)
+                   + "</office:text></office:body></office:document-content>", compress_type=zipfile.ZIP_DEFLATED)
+    return buf.getvalue()
+
+
+def make_eml(word):
+    """Mail nur mit HTML-Teil: Text liefert Tika, das PDF rendert Chromium in Gotenberg."""
+    m = email.message.EmailMessage()
+    m["From"] = "lieferant@e2e-extern.example.net"
+    m["To"] = f"belege@{domain()}"
+    m["Subject"] = f"Auftragsbestätigung {word}"
+    m["Message-ID"] = f"<{secrets.token_hex(8)}@e2e-extern.example.net>"
+    m["Date"] = email.utils.formatdate(localtime=True)
+    m.set_content(f"<html><body><h1>Auftragsbestätigung</h1><p>Kennwort <b>{escape(word)}</b></p>"
+                  "<p>Summe 42,00 EUR</p></body></html>", subtype="html")
+    # Return-Path vorneweg: daran erkennt libmagic message/rfc822
+    return b"Return-Path: <lieferant@e2e-extern.example.net>\n" + m.as_bytes()
+
+
+OFFICE_DOCS = ("from documents.models import Document; import json; "
+               "print(json.dumps([[d.mime_type, bool(d.archive_filename), d.page_count] "
+               "for d in Document.objects.filter(content__icontains={!r})]))")
+
+
+def step_office(word):
+    """dms.office.enabled: .docx, .odt und .eml (nur HTML) über den Eingangsordner. Tika liefert
+    den Text (durchsuchbar), Gotenberg das Archiv-PDF (LibreOffice bzw. Chromium)."""
+    files = {
+        "docx": (f"{word}Docx", make_docx(["Angebot Nr. 815", f"Kennwort {word}Docx", "Gesamtbetrag 99,00 EUR"]),
+                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        "odt": (f"{word}Odt", make_odt(["Vertrag Nr. 1234", f"Kennwort {word}Odt", "Laufzeit 12 Monate"]),
+                "application/vnd.oasis.opendocument.text"),
+        "eml": (f"{word}Mail", make_eml(f"{word}Mail"), "message/rfc822"),
+    }
+    t0 = time.time()
+    for ext, (key, data, _) in files.items():
+        tmp = CONSUME / f".office-{key}.part"
+        tmp.write_bytes(data)
+        tmp.chmod(0o644)
+        tmp.rename(CONSUME / f"office-{key}.{ext}")
+    for ext, (key, _, mime) in files.items():
+        try:
+            wait_document(key)
+        except SystemExit:
+            log = subprocess.run(["journalctl", "-q", "-o", "cat", "--since", "-15min",
+                                  "CONTAINER_NAME=havora-dms-paperless"], capture_output=True, text=True).stdout
+            for line in [l for l in log.splitlines() if re.search(r"error|tika|gotenberg|office-", l, re.I)][-6:]:
+                print(f"       Log: {line[:240]}")
+            raise
+        out = paperless("python3", "manage.py", "shell", "-v", "0", "-c", OFFICE_DOCS.format(key)).stdout.decode()
+        docs = json.loads(out.strip().splitlines()[-1])
+        if not docs:
+            fail(f"{ext}: kein Dokument mit {key!r}")
+        got, archived, pages = docs[0]
+        if got != mime:
+            fail(f"{ext}: MIME-Typ {got}, erwartet {mime}")
+        if not archived:
+            fail(f"{ext}: kein Archiv-PDF (Gotenberg)")
+        if (CONSUME / f"office-{key}.{ext}").exists():
+            fail(f"office-{key}.{ext} liegt noch im Eingangsordner")
+        print(f"OK .{ext}: Text mit {key!r} (Tika), Archiv-PDF mit {pages} Seite(n) (Gotenberg)")
+    print(f"MESSUNG Office (docx, odt, eml) bis durchsuchbar: {time.time() - t0:.0f} s")
 
 
 def step_mail(word):
@@ -632,7 +740,7 @@ def step_reminders(group, member):
 
 def main():
     steps = {"sso": step_sso, "denied": step_denied, "password-login": step_password_login,
-             "consume": step_consume, "search": step_search, "mail": step_mail,
+             "consume": step_consume, "office": step_office, "search": step_search, "mail": step_mail,
              "admin-extern": step_admin_extern, "bruteforce": step_bruteforce, "spam-left": step_spam_left, "spam-read": step_spam_read,
              "calendar": step_calendar, "calendar-extern": step_calendar_extern,
              "calendar-locked": step_calendar_locked, "reminders": step_reminders}

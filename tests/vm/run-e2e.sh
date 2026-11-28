@@ -10,7 +10,9 @@
 # Superuser nach AD-Gruppe, PDF über den Eingangsordner mit durchsuchbarem
 # OCR-Text, Mail mit Anhang an das Belegpostfach landet in Paperless,
 # Valkey nur mit Präfix, CrowdSec, Neustart mit Tang, Speicher je Dienst,
-# Kalender-Feed der Vertragsfristen (ab 0.9.0).
+# Kalender-Feed der Vertragsfristen (ab 0.9.0). Mit dms.office.enabled
+# (ab 0.11.0): Pod havora-dms, Tika und Gotenberg vom Host nicht erreichbar,
+# .docx, .odt und .eml (HTML) werden umgewandelt und sind durchsuchbar.
 # Danach VM löschen (--keep: behalten).
 #
 # Aufruf: run-e2e.sh <eingabe> [--keep]
@@ -128,6 +130,8 @@ sut "havora-mail dns --check >/dev/null 2>&1; systemctl start havora-mail-addres
 echo "== Dokumentenarchiv: Aufbau"
 check "Datasets dms/data, dms/media (1M), dms/consume, valkey; Eigentümer hv-dms" sut "zfs get -H -o value recordsize rpool/hv/dms/media | grep -qx 1M && zfs list rpool/hv/dms/data rpool/hv/dms/consume rpool/hv/valkey/data >/dev/null && test \$(stat -c %U /srv/hv/dms/media/documents) = hv-dms"
 check "Umgebung 0600 hv-dms; kein Port 8010 mehr (nur Unix-Socket)" sut "test \"\$(stat -c '%a %U' /srv/hv/dms/paperless.env)\" = '600 hv-dms' && ! ss -Htln | awk '{print \$4}' | grep -qE ':(8010|8000)\$'"
+check "Pod havora-dms: Paperless, Tika, Gotenberg; aus Paperless erreichbar" sut "names=\$($as_dms podman ps --filter pod=havora-dms --format '{{.Names}}' | grep '^havora-dms-' | grep -vx 'havora-dms-infra' | sort | xargs); echo \"Container im Pod: \$names\"; test \"\$names\" = 'havora-dms-gotenberg havora-dms-paperless havora-dms-tika' || exit 1; $as_dms podman exec havora-dms-paperless curl -sS -o /dev/null -w 'Gotenberg %{http_code}\\n' --max-time 10 http://127.0.0.1:3000/health | tee /dev/stderr | grep -q 'Gotenberg 200' || exit 1; $as_dms podman exec havora-dms-paperless curl -sS --max-time 10 http://127.0.0.1:9998/version | tee /dev/stderr | grep -q 'Apache Tika' && echo 'OK Gotenberg 127.0.0.1:3000 und Tika 127.0.0.1:9998 im Pod'"
+check "Tika und Gotenberg vom Host nicht erreichbar (kein 127.0.0.1:8011/8012/9998)" sut "! curl -s -o /dev/null --max-time 5 http://127.0.0.1:8012/health && ! curl -s -o /dev/null --max-time 5 http://127.0.0.1:8011/version && ! curl -s -o /dev/null --max-time 5 http://127.0.0.1:9998/version && ! ss -Htln | awk '{print \$4}' | grep -qE ':(8011|8012|9998)\$' && echo 'OK keine Verbindung, kein Port'"
 check "Socket /run/havora-proxy/dms/paperless.sock (Verzeichnis 0750 hv-dms:hv-proxy, Socket 666)" sut "test \"\$(stat -c '%a %U %G' /run/havora-proxy/dms)\" = '750 hv-dms hv-proxy' && test -S /run/havora-proxy/dms/paperless.sock && test \"\$(stat -c '%a' /run/havora-proxy/dms/paperless.sock)\" = 666"
 check "Socket: nobody und hv-mail abgewiesen, Caddy (hv-proxy) erreicht Paperless" sut "p='import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])'; ! runuser -u nobody -- python3 -c \"\$p\" /run/havora-proxy/dms/paperless.sock 2>/dev/null && { ! id hv-mail >/dev/null 2>&1 || ! runuser -u hv-mail -- python3 -c \"\$p\" /run/havora-proxy/dms/paperless.sock 2>/dev/null; } && runuser -u hv-proxy -- python3 -c \"\$p\" /run/havora-proxy/dms/paperless.sock"
 as_valkey="runuser -u hv-valkey -- env XDG_RUNTIME_DIR=/run/user/\$(id -u hv-valkey) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u hv-valkey)/bus"
@@ -138,7 +142,7 @@ check "OIDC-Client dms in Authelia nur für havora-dms-users/-admins, 2FA" sut "
 check "Abgleich: AD-Gruppen, Dienstkonto havora-belege, Geräte-Passwort, Mailkonto in Paperless" sut "systemctl start havora-dms-sync.service && journalctl -q -u havora-dms-sync.service -n 5 --no-pager | tail -3 && samba-tool group show havora-dms-users >/dev/null && samba-tool group show havora-dms-admins >/dev/null && samba-tool user show havora-belege | grep -q 'mail: belege@$domain' && test \"\$(stat -c '%a %U' /var/lib/havora/secrets/dms_mailbox.json)\" = '600 root' && python3 -c 'import json; s=json.load(open(\"/var/lib/havora-dms/state.json\")); assert s[\"ok\"], s; print(\"OK\", s[\"mailbox\"][\"note\"], s[\"paperless\"])'"
 check "Abgleich zweimal: Geräte-Passwort geprüft und behalten" sut "systemctl start havora-dms-sync.service && python3 -c 'import json; s=json.load(open(\"/var/lib/havora-dms/state.json\")); assert s[\"ok\"] and s[\"mailbox\"][\"note\"] == \"Geräte-Passwort vorhanden\", s; print(\"OK\", s[\"mailbox\"][\"note\"])'"
 # Drei Dienste seit 0.8.0 (Dokumentenarchiv, Eingang, Verträge), alle OK
-check "Status: Havora Dokumentenarchiv, Eingang und Verträge OK" sut "/usr/lib/check_mk_agent/local/havora | grep -E 'Dokumentenarchiv' | tee /dev/stderr | awk '{ n++ } !/^0 / { bad++ } END { exit !(n == 3 && !bad) }'"
+check "Status: Havora Dokumentenarchiv, Eingang und Verträge OK" sut "/usr/lib/check_mk_agent/local/havora | grep -E '^[0-9] \"Havora Dokumentenarchiv' | tee /dev/stderr | awk '{ n++ } !/^0 / { bad++ } END { exit !(n == 3 && !bad) }'"
 check "Status ohne WARN/CRIT (außer Wiederherstellung)" status_ok
 sut "havora status" >"$out-status.txt" 2>&1
 sed 's/^/       /' "$out-status.txt"
@@ -158,6 +162,8 @@ check "e2e-bert in havora-dms-users: Anmeldung, kein Superuser" sh -c "ssh $ssh_
 echo "== Eingänge"
 check "PDF (nur Bild) über den Eingangsordner, OCR-Text erkannt" dms_loc consume Bananenkiste
 check "Volltextsuche als e2e-bert findet das Kennwort (von außen)" dms_ext search e2e-bert Bananenkiste
+check "Office: .docx, .odt, .eml (HTML) über den Eingangsordner, Text (Tika) und Archiv-PDF (Gotenberg)" dms_loc office Zitronen
+check "Volltextsuche findet Text aus .docx, .odt und .eml (von außen)" dms_ext search e2e-bert ZitronenDocx ZitronenOdt ZitronenMail
 check "Mail mit PDF-Anhang an belege@$domain landet in Paperless (SMTP von außen, IMAP vom Server)" dms_ext mail Kirschkuchen
 check "Volltextsuche als e2e-anna findet den Mail-Anhang" dms_ext search e2e-anna Kirschkuchen
 check "Kalender-Feed: Vertrag von e2e-anna, Rechte, 404, kein Token im Journal, Sperren" dms_loc calendar Bananenkiste e2e-anna e2e-bert
@@ -212,6 +218,8 @@ sut "havora-mail dns --check >/dev/null 2>&1"
 check "apply -n nach Neustart leer" idempotent
 check "Anmeldung per SSO nach Neustart, Suche findet beide Dokumente" sh -c "ssh $ssh_opts root@$ip 'cd /; ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py search e2e-anna Bananenkiste && ip netns exec extern env DMS_ADDR=192.0.2.1 python3 /root/dms-e2e.py search e2e-anna Kirschkuchen'"
 check "Eingangsordner nach Neustart" dms_loc consume Apfelstrudel
+check "Office nach Neustart (Pod neu aufgebaut)" dms_loc office Holunder
+check "Tika und Gotenberg nach Neustart vom Host nicht erreichbar" sut "! curl -s -o /dev/null --max-time 5 http://127.0.0.1:8012/health && ! curl -s -o /dev/null --max-time 5 http://127.0.0.1:8011/version && ! ss -Htln | awk '{print \$4}' | grep -qE ':(8011|8012|9998)\$'"
 check "Status nach Neustart ohne WARN/CRIT (außer Wiederherstellung)" sh -c "for i in \$(seq 18); do ssh $ssh_opts root@$ip \"bash /root/e2e/full-checks.sh status 'Havora Wiederherstellung'\" >/dev/null 2>&1 && exit 0; sleep 10; done; ssh $ssh_opts root@$ip \"bash /root/e2e/full-checks.sh status 'Havora Wiederherstellung'\""
 check "Speicher nach Neustart" memory "nach Neustart"
 check "Kalender-Feed nach Neustart, nach Sperre des AD-Kontos weg (zuletzt: sperrt e2e-anna)" dms_loc calendar-locked e2e-anna

@@ -31,7 +31,7 @@ done
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb /tmp/havora-postgres.deb \
 	/tmp/havora-valkey.deb /tmp/havora-proxy.deb /tmp/podman.deb >/dev/null
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-dms_*.deb >/dev/null
-for f in module.yaml schema.json crowdsec/hub.txt quadlet/havora-dms-paperless.container \
+for f in module.yaml schema.json crowdsec/hub.txt quadlet/havora-dms.pod quadlet/havora-dms-paperless.container \
 	quadlet/havora-dms-tika.container quadlet/havora-dms-gotenberg.container templates/paperless.env.j2 \
 	templates/proxy.caddy.j2 templates/acquis.yaml.j2 templates/sync.json.j2 lib/paperless_setup.py \
 	lib/contracts_job.py lib/havora_contracts.py; do
