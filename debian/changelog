@@ -1,3 +1,10 @@
+havora-dms (0.11.1) unstable; urgency=medium
+
+  * Schema: 5 Felder ohne description beschrieben (Feldreferenz im
+    Handbuch und havora answers explain; Lückenbericht der Docs-CI).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Sat, 28 Nov 2026 15:30:00 +0100
+
 havora-dms (0.11.0) unstable; urgency=high
 
   * Tika und Gotenberg nur noch im Pod havora-dms (ADR 0037, Punkt 10d):
