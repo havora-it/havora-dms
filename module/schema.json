@@ -24,6 +24,7 @@
           "description": "Name in der Oberfläche (PAPERLESS_APP_TITLE); der Hinweis auf Paperless-ngx mit Version bleibt sichtbar"
         },
         "access": {
+          "description": "Zugriff auf Paperless-ngx über AD-Gruppen (Anmeldung per SSO); Rollen siehe Unterfelder",
           "type": "object",
           "additionalProperties": false,
           "default": {},
@@ -52,6 +53,7 @@
           }
         },
         "ocr": {
+          "description": "Texterkennung beim Einlesen von Dokumenten",
           "type": "object",
           "additionalProperties": false,
           "default": {},
@@ -78,6 +80,7 @@
           }
         },
         "mail_import": {
+          "description": "Belegpostfach: Anhänge aus einem Dienstpostfach in havora-mail übernehmen (nur mit havora-mail)",
           "type": "object",
           "additionalProperties": false,
           "default": {},
@@ -112,6 +115,7 @@
           }
         },
         "office": {
+          "description": "Office-Dokumente und Mails annehmen (Umwandlung in PDF)",
           "type": "object",
           "additionalProperties": false,
           "default": {},
@@ -124,6 +128,7 @@
           }
         },
         "workers": {
+          "description": "Parallelität der Verarbeitung; mehr Worker brauchen mehr Arbeitsspeicher",
           "type": "object",
           "additionalProperties": false,
           "default": {},
