@@ -2,11 +2,23 @@
     Ohne Secrets: Das Passwort des Dienstpostfachs legt der Abgleich selbst
     an (havora-mail device-password) und hält es unter /srv/hv/dms/.sync. -#}
 {%- set dms = config.dms -%}
+{#- AD-Gruppen und Startmitglieder legt havora-identity an (module.yaml:
+    directory, ADR 0052). Das Dienstkonto des Belegpostfachs entsteht in der
+    OU der Dienstkonten (directory_ou, havora-core >= 0.165.0), relativ zur
+    Domäne wie samba-tool --userou sie erwartet -#}
+{%- set domain_dn = 'DC=' ~ (config.identity.realm | lower).split('.') | join(',DC=') -%}
+{%- set service_ou = directory_ou('service_accounts') -%}
+{%- if service_ou | lower == domain_dn | lower or not (service_ou | lower).endswith(',' ~ domain_dn | lower) -%}
+{%- set service_ou = none -%}
+{%- else -%}
+{%- set service_ou = service_ou[:-(domain_dn | length + 1)] -%}
+{%- endif -%}
 {%- set mailbox = none -%}
 {%- if dms.mail_import.enabled and config.mail is defined -%}
 {%- set mailbox = {
       "address": dms.mail_import.address ~ "@" ~ config.domain.primary,
       "account": "havora-" ~ dms.mail_import.address,
+      "account_ou": service_ou,
       "imap_host": hostname('mail'),
       "imap_port": 4993,
       "keyword": "havora-dms",
@@ -16,12 +28,8 @@
 {%- endif -%}
 {#- contracts: Einstellungen von bin/contracts (havora-dms-contracts.timer),
     dieselbe Datei wie der Abgleich -#}
-{#- Admins der Antwortdatei (users mit admin: true): der Abgleich nimmt jeden
-    einmal in admin_group auf (bin/sync, admins.json) -#}
-{%- set admins = (config.users | default([])) | selectattr('admin', 'defined') | selectattr('admin') | map(attribute='username') | list -%}
 {{ {"user_groups": dms.access.user_groups,
     "admin_group": dms.access.admin_group,
-    "admins": admins,
     "url": "https://" ~ hostname('dms'),
     "mailbox": mailbox,
     "contracts": dms.contracts} | tojson(indent=2) }}

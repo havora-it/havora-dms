@@ -71,8 +71,14 @@ def smtp_helper(cfg):
     return smtp
 
 
-def render(name, quadlet=False, cfg=None):
+# OU-Pfade wie havora-core directory.OUS (ab 0.165.0), relativ zur Domäne
+OUS = {"legacy": {"service_accounts": "OU=Havora-System", "groups": "CN=Users"},
+       "havora": {"service_accounts": "OU=Service Accounts,OU=System,OU=Havora", "groups": "OU=Groups,OU=Havora"}}
+
+
+def render(name, quadlet=False, cfg=None, layout="legacy"):
     cfg = cfg or config()
+    domain_dn = "DC=" + ",DC=".join(cfg["identity"]["realm"].lower().split("."))
     env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(MODULE / ("quadlet" if quadlet else "templates"))),
                              undefined=jinja2.StrictUndefined, keep_trailing_newline=True, autoescape=False)
     env.filters["network"] = lambda v: str(ipaddress.ip_interface(v).network)
@@ -85,6 +91,8 @@ def render(name, quadlet=False, cfg=None):
                         "port": 6379, "patterns": ["/0.celery.pidbox"],
                         "url": "redis://dms:geheim-valkey_dms@127.0.0.1:6379/0"},
         smtp=smtp_helper(cfg),
+        # Nachbau von directory_ou() (havora-core >= 0.165.0)
+        directory_ou=lambda role, lay=None: f"{OUS[lay or layout][role]},{domain_dn}",
         # Nachbau von visibility() (havora-core >= 0.109.0): dms.web, Standard intern
         visibility=lambda label: {"dms": ((cfg.get("access") or {}).get("exposure") or {}).get("dms.web", "internal")}[label])
     return env.get_template(name).render()
@@ -162,7 +170,9 @@ def test_debian_depends_shared_services():
     control = (ROOT / "debian" / "control").read_text()
     depends = re.search(r"^Depends:(.*(?:\n .*)*)", control, re.M).group(1)
     assert "havora-postgres (>= 0.4.0)" in depends and "havora-valkey (>= 0.1.0)" in depends
-    assert "havora-core (>= 0.138.0)" in depends   # runtime_secrets (0.89.0), exposure (0.120.0), tier (0.138.0)
+    # runtime_secrets (0.89.0), exposure (0.120.0), tier (0.138.0), directory (0.165.0)
+    assert "havora-core (>= 0.165.0)" in depends
+    assert "havora-identity (>= 0.55.0)" in depends     # legt die Gruppen aus directory an
     assert "havora-proxy (>= 0.24.0)" in depends   # havora-only-internal für /admin
     assert "havora-db" not in depends
 
@@ -366,10 +376,10 @@ def test_crowdsec():
 
 def test_sync_json():
     data = json.loads(render("sync.json.j2"))
-    assert data == {"user_groups": ["havora-dms-users"], "admin_group": "havora-dms-admins", "admins": [],
+    assert data == {"user_groups": ["havora-dms-users"], "admin_group": "havora-dms-admins",
                     "url": "https://dms.muster.de",
                     "mailbox": {"address": "belege@muster.de", "account": "havora-belege",
-                                "imap_host": "mail.muster.de", "imap_port": 4993, "keyword": "havora-dms",
+                                "account_ou": "OU=Havora-System", "imap_host": "mail.muster.de", "imap_port": 4993, "keyword": "havora-dms",
                                 "junk_folder": "Junk Mail", "reviewers_group": "havora-dms-belege",
                                 "spam_review_days": 7},
                     "contracts": {"enabled": True, "reminder_days": [60, 30, 7], "notify_owner": True,
@@ -379,11 +389,6 @@ def test_sync_json():
     assert json.loads(render("sync.json.j2", cfg=off))["mailbox"] is None
     other = json.loads(render("sync.json.j2", cfg=config({"mail_import": {"address": "eingang"}})))
     assert other["mailbox"]["address"] == "eingang@muster.de" and other["mailbox"]["account"] == "havora-eingang"
-    # Admins der Antwortdatei (admin: true)
-    cfg = config()
-    cfg["users"] = [{"username": "admin.thorsten", "admin": True}, {"username": "erika"},
-                    {"username": "max", "admin": False}, {"username": "chefin", "admin": True}]
-    assert json.loads(render("sync.json.j2", cfg=cfg))["admins"] == ["admin.thorsten", "chefin"]
 
 
 # --- bin/branding -----------------------------------------------------------
@@ -549,14 +554,15 @@ def test_sync_creates_and_reuses(fakes):
     done = run_sync(fakes)
     assert done.returncode == 0, done.stderr
     log = (tmp / "log").read_text()
-    assert "samba-tool group add havora-dms-users" in log and "samba-tool group add havora-dms-admins" in log
-    assert "samba-tool user add havora-belege --random-password --mail-address belege@muster.de" in log
+    # Gruppen legt havora-identity an (directory), nicht der Abgleich
+    assert "group add" not in log and "addmembers" not in log
+    assert ("samba-tool user add havora-belege --random-password --mail-address belege@muster.de "
+            "--given-name Belegpostfach --userou=OU=Havora-System --description") in log
     assert "samba-tool user setexpiry havora-belege --noexpiry" in log
     assert "mail device-password belege@muster.de --name Dokumentenarchiv (Belegabruf)" in log
     spec = json.loads((tmp / "spec.json").read_text())
     assert spec["mailbox"]["password"].startswith("geraet-") and spec["mailbox"]["imap_port"] == 4993
     assert "junk_folder" not in spec["mailbox"]
-    assert "samba-tool group add havora-dms-belege" in log
     assert spec["user_groups"] == ["havora-dms-users"] and spec["admin_group"] == "havora-dms-admins"
     stored = json.loads((home.parent / "secrets/dms_mailbox.json").read_text())
     assert stored["password"] == spec["mailbox"]["password"]
@@ -575,30 +581,42 @@ def test_sync_creates_and_reuses(fakes):
     assert "nicht prüfbar" in json.loads((home.parent / "state/state.json").read_text())["mailbox"]["note"]
 
 
-def test_sync_adds_admins_once(fakes):
-    """Admins der Antwortdatei einmal in havora-dms-admins; von Hand entfernt bleibt entfernt."""
-    env, conf, home, tmp = fakes
-    data = json.loads(conf.read_text())
-    data["admins"] = ["admin.thorsten", "neu.admin"]
-    conf.write_text(json.dumps(data))
-    (tmp / "ad").write_text("user admin.thorsten\n")
-    done = run_sync(fakes)
-    assert done.returncode == 0, done.stderr
-    log = (tmp / "log").read_text()
-    assert "samba-tool group addmembers havora-dms-admins admin.thorsten" in log
-    assert "addmembers havora-dms-admins neu.admin" not in log      # gibt es im AD noch nicht
-    assert "aufgenommen: admin.thorsten" in done.stdout
-    assert json.loads((home.parent / "state/state.json").read_text())["admins_added"] == ["admin.thorsten"]
-    # Nächster Lauf: neu.admin inzwischen angelegt; admin.thorsten nicht noch einmal
-    (tmp / "ad").write_text((tmp / "ad").read_text() + "user neu.admin\n")
-    (tmp / "log").write_text("")
-    assert run_sync(fakes).returncode == 0
-    log = (tmp / "log").read_text()
-    assert "addmembers havora-dms-admins neu.admin" in log and "admin.thorsten" not in log
-    assert json.loads((home.parent / "state/admins.json").read_text()) == ["admin.thorsten", "neu.admin"]
-    (tmp / "log").write_text("")
-    assert run_sync(fakes).returncode == 0
-    assert "listmembers" not in (tmp / "log").read_text()
+def _resolve(cfg, path):
+    value = cfg
+    for part in path.split("."):
+        value = value[part]
+    return value
+
+
+def test_directory_groups():
+    """AD-Gruppen nur deklariert (ADR 0052), havora-identity legt sie an."""
+    groups = META["directory"]["groups"]
+    assert [g["name"]["config"] for g in groups] == [
+        "dms.access.admin_group", "dms.access.user_groups", "dms.mail_import.reviewers_group"]
+    assert [g["initial_members"] for g in groups] == ["admins", "none", "none"]
+    cfg = config()
+    for g in groups:
+        assert g["kind"] == "access" and g["description"].startswith("Havora: ")
+        assert _resolve(cfg, g["name"]["config"])        # Vorgabe aus dem Schema
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    when = env.compile_expression(groups[2]["when"])
+    assert when(config=cfg) is True
+    assert when(config=config(mail=False)) is False
+    assert when(config=config({"mail_import": {"enabled": False}})) is False
+    # Authelia lässt genau die Zugangsgruppen herein
+    assert META["oidc_clients"][0]["allowed_groups"] == "config.dms.access.user_groups + [config.dms.access.admin_group]"
+    # Kein eigener Gruppen-Code mehr
+    sync = (MODULE / "bin/sync").read_text()
+    assert "group add" not in sync and "addmembers" not in sync
+    assert "admins" not in json.loads(render("sync.json.j2"))
+
+
+@pytest.mark.parametrize("layout,ou", [("legacy", "OU=Havora-System"),
+                                       ("havora", "OU=Service Accounts,OU=System,OU=Havora")])
+def test_sync_json_account_ou(layout, ou):
+    """Dienstkonto in der OU der Dienstkonten, relativ zur Domäne (samba-tool --userou)."""
+    data = json.loads(render("sync.json.j2", layout=layout))
+    assert data["mailbox"]["account_ou"] == ou
 
 
 def test_sync_without_mailbox(fakes):

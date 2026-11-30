@@ -1,15 +1,12 @@
 #!/usr/bin/python3 -I
 """Abgleich des Dokumentenarchivs (havora-dms-sync.service, als root).
 
-1. AD: Gruppen aus dms.access (user_groups, admin_group) anlegen, falls sie
-   fehlen (leer; samba-tool über havora-samba-exec).
-   Admins der Antwortdatei (users mit admin: true) nimmt er je einmal in
-   admin_group auf (gemerkt in /var/lib/havora-dms/admins.json): Wer dort
-   von Hand entfernt wird, bleibt draußen. Ein Konto, das es im AD noch
-   nicht gibt, folgt beim nächsten Lauf.
-2. Mit havora-mail und dms.mail_import: AD-Gruppe der Verantwortlichen
-   (dms.mail_import.reviewers_group, prüfen den Spamordner), Dienstkonto havora-<adresse> mit
-   Mailadresse <adresse>@<domain> (Zufallspasswort, läuft nicht ab) und ein
+1. AD-Gruppen (dms.access, dms.mail_import.reviewers_group) und ihre
+   Startmitglieder legt havora-identity an (module.yaml: directory, ADR
+   0052); bis 0.11 tat das dieser Abgleich (admins.json bleibt liegen).
+2. Mit havora-mail und dms.mail_import: Dienstkonto havora-<adresse> mit
+   Mailadresse <adresse>@<domain> in der OU der Dienstkonten (account_ou,
+   samba-tool über havora-samba-exec; Zufallspasswort, läuft nicht ab) und ein
    Geräte-Passwort dafür (havora-mail device-password), gehalten unter
    /var/lib/havora/secrets/dms_mailbox.json (0600 root, auf den
    verschlüsselten Daten; nur wenn /var/lib/havora eingehängt ist). Ein Passwort, das Stalwart
@@ -94,41 +91,16 @@ def samba(*args, check=True):
     return result
 
 
-def ensure_group(name, description="Havora: Zugang zum Dokumentenarchiv (havora-dms)"):
-    if samba("samba-tool", "group", "show", name, check=False).returncode == 0:
-        return False
-    samba("samba-tool", "group", "add", name, f"--description={description}")
-    return True
-
-
-def add_admins(conf):
-    """Admins (users mit admin: true) einmal in admin_group; Liste der neu aufgenommenen."""
-    path = STATE_DIR / "admins.json"
-    done = set(read_json(path) or [])
-    pending = [name for name in conf.get("admins") or [] if name not in done]
-    if not pending:
-        return []
-    group = conf["admin_group"]
-    members = {m.strip().lower() for m in samba("samba-tool", "group", "listmembers", group).stdout.splitlines()}
-    added = []
-    for name in pending:
-        if name.lower() not in members:
-            if samba("samba-tool", "user", "show", name, check=False).returncode != 0:
-                continue        # noch nicht angelegt (havora-identity): nächster Lauf
-            samba("samba-tool", "group", "addmembers", group, name)
-            added.append(name)
-        done.add(name)
-    write_json(path, sorted(done))
-    return added
-
-
 def ensure_account(box):
-    """Dienstkonto mit Mailadresse im AD; True, wenn neu angelegt."""
+    """Dienstkonto mit Mailadresse im AD (OU account_ou relativ zur Domäne,
+    ohne: Standardcontainer); True, wenn neu angelegt. Ein bestehendes Konto
+    bleibt, wo es ist (gesucht wird in der ganzen Domäne)."""
     account = box["account"]
     if samba("samba-tool", "user", "show", account, check=False).returncode == 0:
         return False
+    ou = [f"--userou={box['account_ou']}"] if box.get("account_ou") else []
     samba("samba-tool", "user", "add", account, "--random-password", "--mail-address", box["address"],
-          "--given-name", "Belegpostfach",
+          "--given-name", "Belegpostfach", *ou,
           "--description", "Havora: Dienstpostfach des Dokumentenarchivs (havora-dms), keine Anmeldung")
     samba("samba-tool", "user", "setexpiry", account, "--noexpiry")
     return True
@@ -413,23 +385,16 @@ def migrate():
 
 
 def sync(conf):
-    report = {"groups_created": [], "admins_added": [], "mailbox": None, "paperless": None}
+    report = {"mailbox": None, "paperless": None}
     # Erst das AD lesen: Ist es nicht erreichbar, bricht der Lauf ab, bevor
     # in Paperless etwas geschieht
     disabled, reactivate, locked = lock_spec(ad_accounts())
-    for name in dict.fromkeys(conf["user_groups"] + [conf["admin_group"]]):
-        if ensure_group(name):
-            report["groups_created"].append(name)
-    report["admins_added"] = add_admins(conf)
     password = None
     box = conf.get("mailbox")
     if box:
-        # Verantwortliche für das Belegpostfach (Spamordner prüfen). Den
-        # Zugriff auf das Postfach gibt havora-mail noch nicht frei
-        # (Folgeaufgabe, README)
-        if box.get("reviewers_group") and ensure_group(
-                box["reviewers_group"], f"Havora: Verantwortliche für das Belegpostfach {box['address']} (havora-dms)"):
-            report["groups_created"].append(box["reviewers_group"])
+        # Die Gruppe der Verantwortlichen (reviewers_group) legt
+        # havora-identity an; den Zugriff auf das Postfach gibt havora-mail
+        # noch nicht frei (Folgeaufgabe, README)
         created = ensure_account(box)
         password, note = mailbox_password(box)
         report["mailbox"] = {"address": box["address"], "account_created": created, "note": note}
@@ -457,11 +422,8 @@ def main(argv):
         print(f"havora-dms sync: {e}", file=sys.stderr)
         return 1
     write_json(STATE_DIR / "state.json", {"time": now, "ok": True, **report})
-    groups = ", ".join(report["groups_created"]) or "keine"
     box = report["mailbox"]
-    admins = ", ".join(report["admins_added"])
-    print(f"Dokumentenarchiv: AD-Gruppen neu: {groups}; "
-          + (f"in {conf['admin_group']} aufgenommen: {admins}; " if admins else "")
+    print("Dokumentenarchiv: "
           + (f"Belegpostfach {box['address']}: {box['note']}; " if box else "kein Belegpostfach; ")
           + f"Paperless: {json.dumps(report['paperless'], ensure_ascii=False)}")
     return 0

@@ -18,17 +18,17 @@ PYTHONPATH="${HAVORA_CORE_SRC:?HAVORA_CORE_SRC fehlt: Klon von freehold-core (ha
 	python3 -m pytest -q -p no:cacheprovider tests
 dpkg-buildpackage -us -uc -b >/dev/null
 lintian --fail-on error,warning ../havora-dms_*.deb
-# Platzhalter für havora-core, havora-host, havora-postgres, havora-valkey,
+# Platzhalter für havora-core, havora-identity, havora-host, havora-postgres, havora-valkey,
 # havora-proxy (eigene Repos) und
 # podman (der Installationstest startet keinen Container). Version ist die
 # Mindestversion aus debian/control
-for p in havora-core havora-host havora-postgres havora-valkey havora-proxy podman; do
+for p in havora-core havora-identity havora-host havora-postgres havora-valkey havora-proxy podman; do
 	v=$(sed -n "s/.*$p (>= \([^)]*\)).*/\1/p" debian/control | head -n1)
 	mkdir -p /tmp/$p/DEBIAN
 	printf "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: Test <test@example.org>\nDescription: Platzhalter\n" $p "${v:-0.0.0}" > /tmp/$p/DEBIAN/control
 	dpkg-deb -b /tmp/$p /tmp/$p.deb >/dev/null
 done
-DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-host.deb /tmp/havora-postgres.deb \
+DEBIAN_FRONTEND=noninteractive apt-get install -qq -y /tmp/havora-core.deb /tmp/havora-identity.deb /tmp/havora-host.deb /tmp/havora-postgres.deb \
 	/tmp/havora-valkey.deb /tmp/havora-proxy.deb /tmp/podman.deb >/dev/null
 DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-dms_*.deb >/dev/null
 for f in module.yaml schema.json crowdsec/hub.txt quadlet/havora-dms.pod quadlet/havora-dms-paperless.container \

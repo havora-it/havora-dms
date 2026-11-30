@@ -39,7 +39,7 @@
               "default": [
                 "havora-dms-users"
               ],
-              "description": "Mitglieder (auch verschachtelt) dürfen sich anmelden: Dokumente ansehen, hochladen und Metadaten bearbeiten, aber nicht löschen. Authelia weist alle anderen ab. Fehlende Gruppen legt der Abgleich im AD an (leer)"
+              "description": "Mitglieder (auch verschachtelt) dürfen sich anmelden: Dokumente ansehen, hochladen und Metadaten bearbeiten, aber nicht löschen. Authelia weist alle anderen ab. Fehlende Gruppen legt havora-identity im AD an (leer, OU=Groups,OU=Havora)"
             },
             "admin_group": {
               "allOf": [
@@ -48,7 +48,7 @@
                 }
               ],
               "default": "havora-dms-admins",
-              "description": "Mitglieder sind Superuser in Paperless (alle Rechte, auch Löschen, Einstellungen, Mailkonten); bei jeder Anmeldung nach dem AD gesetzt"
+              "description": "Mitglieder sind Superuser in Paperless (alle Rechte, auch Löschen, Einstellungen, Mailkonten); bei jeder Anmeldung nach dem AD gesetzt. Admins der Antwortdatei (users mit admin: true) nimmt havora-identity einmalig auf"
             }
           }
         },
@@ -103,7 +103,7 @@
                 }
               ],
               "default": "havora-dms-belege",
-              "description": "AD-Gruppe der Verantwortlichen für das Belegpostfach: binden es ein und prüfen den Spamordner regelmäßig. Fehlt sie, legt der Abgleich sie an (leer)"
+              "description": "AD-Gruppe der Verantwortlichen für das Belegpostfach: binden es ein und prüfen den Spamordner regelmäßig. Fehlt sie, legt havora-identity sie an (leer)"
             },
             "spam_review_days": {
               "type": "integer",
