@@ -28,6 +28,27 @@ datasets:
 # (havora-valkey). Beide vor dms einrichten, sonst startet Paperless ohne
 # Valkey (havora-core >= 0.33.0 warnt bei fehlendem Eintrag)
 requires: [host, identity, proxy, db, valkey]
+# AD-Gruppen (ADR 0052, havora-core >= 0.165.0, havora-identity >= 0.55.0):
+# havora-identity legt fehlende an (OU=Groups,OU=Havora, Kennzeichen
+# havora:dms) und nimmt die Admins der Antwortdatei einmalig in admin_group
+# auf; wer von Hand entfernt wird, bleibt draußen. admin_group steht vorn:
+# Nennt user_groups dieselbe Gruppe, gilt der erste Eintrag (mit admins)
+directory:
+  groups:
+    - name: {config: dms.access.admin_group}
+      kind: access
+      description: "Havora: Verwaltung des Dokumentenarchivs, alle Rechte (havora-dms)"
+      initial_members: admins
+    - name: {config: dms.access.user_groups}
+      kind: access
+      description: "Havora: Zugang zum Dokumentenarchiv (havora-dms)"
+      initial_members: none
+    # Verantwortliche für das Belegpostfach (prüfen den Spamordner)
+    - name: {config: dms.mail_import.reviewers_group}
+      kind: access
+      description: "Havora: Verantwortliche für das Belegpostfach (havora-dms)"
+      initial_members: none
+      when: "config.dms.mail_import.enabled and config.mail is defined"
 # Dienstkonto des Belegpostfachs (bin/sync legt es im AD an, Name havora-<address>
 # aus dms.mail_import.address): reservierter Name, ohne Eintrag blendet
 # ldap_user_filter() es in havora-mail aus (Stalwart kennt das Postfach nicht).

@@ -1,3 +1,18 @@
+havora-dms (0.12.0) unstable; urgency=medium
+
+  * AD-Gruppen per directory in module.yaml (ADR 0052): admin_group,
+    user_groups und mail_import.reviewers_group legt havora-identity an
+    (OU=Groups,OU=Havora, Kennzeichen havora:dms), die Admins der
+    Antwortdatei kommen einmalig in admin_group. Der eigene Gruppen-Code
+    im Abgleich (ensure_group, add_admins) entfällt; admins.json bleibt
+    ungenutzt liegen, bestehende Gruppen übernimmt havora-identity ohne
+    neue Startmitglieder.
+  * Dienstkonto des Belegpostfachs gleich in der OU der Dienstkonten
+    (samba-tool --userou aus directory_ou('service_accounts')).
+  * Depends: havora-core (>= 0.165.0), havora-identity (>= 0.55.0).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Mon, 30 Nov 2026 18:00:00 +0100
+
 havora-dms (0.11.1) unstable; urgency=medium
 
   * Schema: 5 Felder ohne description beschrieben (Feldreferenz im
