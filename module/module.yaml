@@ -49,6 +49,10 @@ directory:
       description: "Havora: Verantwortliche für das Belegpostfach (havora-dms)"
       initial_members: none
       when: "config.dms.mail_import.enabled and config.mail is defined"
+  # Nach havora-identity directory migrate neu starten (ADR 0052, havora-core
+  # >= 0.167.0): Abgleich sucht ab der Wurzel, läuft aber gleich mit
+  refresh:
+    - unit: havora-dms-sync.service
 # Dienstkonto des Belegpostfachs (bin/sync legt es im AD an, Name havora-<address>
 # aus dms.mail_import.address): reservierter Name, ohne Eintrag blendet
 # ldap_user_filter() es in havora-mail aus (Stalwart kennt das Postfach nicht).
