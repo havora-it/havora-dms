@@ -20,4 +20,9 @@ AddHost={{ hostname('sso') }}:169.254.1.3
 AddHost={{ hostname('mail') }}:169.254.1.3
 {% endif %}
 # Nur das Netz teilen: Jeder Container behält Hostname, IPC und PID
-PodmanArgs=--share=net
+# Pod läuft weiter, auch wenn kein Container mehr läuft (--exit-policy=
+# continue statt stop, das Quadlet setzt): Sonst hält podman den Pod an,
+# sobald der letzte Container stoppt, und dessen Neustart scheitert („Bound
+# to unit …-pod.service, but unit isn't active“, Restart= greift nicht).
+# Podman 5.4 (trixie) kennt den Quadlet-Schlüssel ExitPolicy= noch nicht.
+PodmanArgs=--share=net --exit-policy=continue

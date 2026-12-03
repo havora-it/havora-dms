@@ -1,3 +1,14 @@
+havora-dms (0.13.1) unstable; urgency=medium
+
+  * Pod havora-dms mit --exit-policy=continue: Ohne dms.office.enabled ist
+    Paperless der einzige Container; mit der Exit-Policy stop aus Quadlet
+    hielt podman beim Neustart von Paperless den Pod an, der Start
+    scheiterte („Bound to unit havora-dms-pod.service, but unit isn't
+    active“) und Paperless blieb aus, havora apply brach ab (Volllauf
+    03.12.2026).
+
+ -- Thorsten Spille <thorsten.spille@gmail.com>  Thu, 03 Dec 2026 15:06:26 +0100
+
 havora-dms (0.13.0) unstable; urgency=medium
 
   * Verzeichnis (ADR 0052): directory.refresh nennt havora-dms-

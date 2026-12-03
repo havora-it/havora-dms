@@ -288,7 +288,8 @@ def test_pod():
     p = parse(text)["Pod"]
     assert p["PodName"] == "havora-dms"
     assert p["Network"] == "pasta:--map-host-loopback,169.254.1.3"
-    assert p["PodmanArgs"] == "--share=net"
+    # Pod bleibt, wenn Paperless (ohne office der einzige Container) neu startet
+    assert p["PodmanArgs"] == "--share=net --exit-policy=continue"
     assert re.findall(r"^AddHost=(.*)$", text, re.M) == ["sso.muster.de:169.254.1.3", "mail.muster.de:169.254.1.3"]
     assert not re.search(r"^PublishPort=", text, re.M)
     without_mail = render("havora-dms.pod", quadlet=True, cfg=config(mail=False))
