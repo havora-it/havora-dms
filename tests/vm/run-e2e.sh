@@ -95,7 +95,7 @@ if [ -z "${SKIP_SETUP:-}" ]; then
 	disk=$(sut "ls /dev/disk/by-id/ | grep -m1 'drive-scsi1$'")
 	sut "mkdir -p /root/e2e"
 	scp $ssh_opts -q "$input"/* "root@$ip:/root/e2e/"
-	sut "cd /root/e2e && cp crowdsec-apt-source.sh havora-thirdparty.asc identity-e2e.py smtp-sink.py mail-e2e.py dms-e2e.py /root/"
+	sut "cd /root/e2e && cp crowdsec-apt-source.sh havora-thirdparty.asc identity-e2e.py smtp-sink.py mail-e2e.py dms-e2e.py mailcheck.py /root/"
 	sut "cat /root/e2e/staende.txt" | sed 's/^/       Stand: /'
 	check "Installer-Ersatz (rpool/hv, Tang, Test-Registry)" sut "sh /root/e2e/sut-prepare.sh /dev/disk/by-id/$disk http://$infra $thp $infra"
 	check "Paketquellen: havora-testing ($havora_apt), apt.bashclub.org testing" sut "APT_PROXY=$apt_proxy sh /root/e2e/quelle.sh $havora_apt"
@@ -166,6 +166,11 @@ check "Office: .docx, .odt, .eml (HTML) über den Eingangsordner, Text (Tika) un
 check "Volltextsuche findet Text aus .docx, .odt und .eml (von außen)" dms_ext search e2e-bert ZitronenDocx ZitronenOdt ZitronenMail
 check "Mail mit PDF-Anhang an belege@$domain landet in Paperless (SMTP von außen, IMAP vom Server)" dms_ext mail Kirschkuchen
 check "Volltextsuche als e2e-anna findet den Mail-Anhang" dms_ext search e2e-anna Kirschkuchen
+# Mail nur über Stalwart (Entscheidung 2026-12-05): Testmail aus Paperless an
+# eine externe Adresse, über Stalwart an die Senke von havora_testkit.mailcheck
+# (Smarthost 10.77.0.1:1025 aus havora.yaml); sie prüft DKIM beim Empfang,
+# mailcheck check dann Received, DKIM-Signature und dkim=pass
+check "Mail aus Paperless nur über Stalwart, DKIM der Domain gültig (mailcheck)" sut "{ python3 -c 'import dkim, dns.resolver' 2>/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -qq -y python3-dkim python3-dnspython >/dev/null; } && { systemctl is-active -q e2e-mailcheck-sink.service || systemd-run --unit=e2e-mailcheck-sink python3 /root/mailcheck.py sink --listen 10.77.0.1:1025 --dir /root/smtp-sink --timeout 7200 >/dev/null; } && t=\$(date +%s) && $as_dms podman exec havora-dms-paperless python3 /usr/src/paperless/src/manage.py sendtestemail pruefung@senke.test >/dev/null && python3 /root/mailcheck.py check --domain $domain --subject 'Test email from' --since \$t --wait 120 /root/smtp-sink"
 check "Kalender-Feed: Vertrag von e2e-anna, Rechte, 404, kein Token im Journal, Sperren" dms_loc calendar Bananenkiste e2e-anna e2e-bert
 check "Kalender-Feed von außen wie dms.web (public: 200)" dms_ext calendar-extern e2e-anna
 check "Erinnerungen: Eigentümer + Gruppe mit Bearbeitungsrecht einzeln, Gewährleistung, Versand über Stalwart, keine Doppelten" dms_loc reminders havora-dms-users e2e-bert

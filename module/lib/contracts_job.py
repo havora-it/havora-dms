@@ -175,7 +175,9 @@ def notify(doc, spec, out, sent, tokens, deadline, left, keys, render):
     entry = {"document": doc.id, "deadline": deadline.isoformat(), "days": left,
              "recipients": sum(len(m["to"]) for m in mails)}
     if not getattr(settings, "EMAIL_ENABLED", False):
-        out["mail_errors"].append({**entry, "error": "kein SMTP in Paperless (PAPERLESS_EMAIL_HOST)"})
+        # Mail aus (weder havora-mail noch Smarthost, Entscheidung 2026-12-05):
+        # kein Fehler, die Frist steht weiter im Kalender-Feed
+        out["mail_off"] = out.get("mail_off", 0) + 1
         return
     if not mails:
         out["mail_errors"].append({**entry, "error": "kein Empfänger mit Mailadresse"})
@@ -225,7 +227,7 @@ def run(spec):
     tokens = dict((spec.get("calendar") or {}).get("tokens") or {})
     known = set(tokens)
     out = {"contracts": 0, "updated": [], "rolled": [], "open_ended": [], "problems": [], "reminders": [],
-           "mail_errors": [], "sent": [], "upcoming": 0, "warranties": 0}
+           "mail_errors": [], "mail_off": 0, "sent": [], "upcoming": 0, "warranties": 0}
     doc_type = DocumentType.objects.filter(name=TYPE_NAME).first()
     fields = {name: CustomField.objects.filter(name=name).first() for name in NAMES}
     missing = [n for n, f in fields.items() if f is None]
