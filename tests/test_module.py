@@ -66,6 +66,8 @@ def smtp_helper(cfg):
             return {"local": True, "host": f"mail.{primary}", "port": 4587, "encryption": "starttls",
                     "username": f"havora-smtp-dms@{primary}", "password": "geheim-smtp",
                     "sender": f"Dokumentenarchiv <noreply@{primary}>"}
+        if not cfg.get("smtp"):
+            return None  # Mail aus: weder havora-mail noch Smarthost
         return {"local": False, "host": SMTP["host"], "port": 587, "encryption": SMTP["encryption"],
                 "username": SMTP["username"], "password": "geheim-relay", "sender": SMTP["sender"]}
     return smtp
@@ -249,6 +251,16 @@ def test_env_smtp_and_office():
     # Tika und Gotenberg im Pod havora-dms (gemeinsames Netz), nicht mehr über den Host (ab 0.11.0)
     assert env["PAPERLESS_TIKA_ENDPOINT"] == "http://127.0.0.1:9998"
     assert env["PAPERLESS_TIKA_GOTENBERG_ENDPOINT"] == "http://127.0.0.1:3000"
+
+
+def test_env_mail_off():
+    """Mail aus (Entscheidung 2026-12-05): kein PAPERLESS_EMAIL_*, Paperless setzt EMAIL_ENABLED dann falsch."""
+    cfg = config(mail=False)
+    del cfg["smtp"]
+    env = env_lines(render("paperless.env.j2", cfg=cfg))
+    assert not [k for k in env if k.startswith("PAPERLESS_EMAIL_")]
+    notice = [n for n in META["notices"] if n["when"] == "smtp() is none"]
+    assert notice and "Mail aus" in notice[0]["message"]
 
 
 def test_env_rejects_newline():

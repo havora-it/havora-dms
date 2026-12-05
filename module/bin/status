@@ -322,6 +322,9 @@ def contracts(state):
         worst = WARN
         shown = "; ".join(f"Dokument {e.get('document')}: {e.get('error')}" for e in errors[:3])
         parts.append(f"{len(errors)} Erinnerung(en) nicht verschickt ({shown})")
+    if state.get("mail_off"):
+        parts.append(f"Mail aus: {int(state['mail_off'])} Erinnerung(en) nur im Kalender, nicht per Mail "
+                     "(weder havora-mail noch Smarthost)")
     problems = state.get("problems") or []
     if problems:
         shown = "; ".join(f"Dokument {p.get('document')}: {p.get('problem')}" for p in problems[:3])

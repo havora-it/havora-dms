@@ -115,6 +115,17 @@ status_checks:
 smtp:
   name: Dokumentenarchiv
 notices:
+  # Mail aus (weder havora-mail noch Smarthost): Paperless setzt ohne
+  # PAPERLESS_EMAIL_HOST selbst EMAIL_ENABLED falsch (kein „Per Mail
+  # senden“), die Fristen-Erinnerungen entfallen ohne Fehler
+  - when: "smtp() is none"
+    path: smtp
+    level: info
+    message: >-
+      Mail aus: Das Dokumentenarchiv verschickt keine Mails (kein Versand
+      von Dokumenten per Mail, keine Mails aus Abläufen, Erinnerungen an
+      Vertragsfristen nur im Kalender). Relay im Abschnitt smtp eintragen
+      oder havora-mail aktivieren
   - when: "config.dms.mail_import.enabled and config.mail is not defined"
     level: info
     path: dms/mail_import

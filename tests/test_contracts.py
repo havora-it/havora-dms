@@ -318,6 +318,9 @@ def test_status_contracts(tmp_path):
     bad = dict(ok, mail_errors=[{"document": 4, "error": "kein Empfänger mit Mailadresse"}])
     line = status_line(tmp_path, bad, now=t + 60)
     assert line.startswith("1 ") and "kein Empfänger" in line
+    off = dict(ok, mail_off=2)
+    line = status_line(tmp_path, off, now=t + 60)
+    assert line.startswith("0 ") and "Mail aus: 2 Erinnerung(en) nur im Kalender" in line
     line = status_line(tmp_path, {"time": stamp, "ok": False, "enabled": True, "error": "Container aus"}, now=t)
     assert line.startswith("1 ") and "Container aus" in line
     assert status_line(tmp_path, {"time": stamp, "ok": True, "enabled": False}, now=t).startswith("0 ")
