@@ -240,6 +240,17 @@ def test_env_database_valkey_sso():
     assert "PAPERLESS_TIKA_ENABLED" not in env
 
 
+@pytest.mark.parametrize("locale, order", [(None, "DMY"), ("de_DE", "DMY"), ("de_AT", "DMY"), ("en_GB", "DMY"),
+                                           ("fr_FR", "DMY"), ("en_US", "MDY"), ("ja_JP", "YMD")])
+def test_env_date_order_from_locale(locale, order):
+    """Datumsreihenfolge beim Einlesen nach customer.locale (Standard de_DE): Ohne Angabe las Paperless
+    „05.12.2026“ als 12. Mai (havora-ws 2026-12-05)."""
+    cfg = config()
+    if locale:
+        cfg["customer"]["locale"] = locale
+    assert env_lines(render("paperless.env.j2", cfg=cfg))["PAPERLESS_DATE_ORDER"] == order
+
+
 def test_env_smtp_and_office():
     env = env_lines(render("paperless.env.j2"))
     assert env["PAPERLESS_EMAIL_HOST"] == "mail.muster.de" and env["PAPERLESS_EMAIL_PORT"] == "4587"
