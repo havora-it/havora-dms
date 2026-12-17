@@ -4,6 +4,8 @@ havora-dms (0.14.0) unstable; urgency=medium
     Paperless migriert die Datenbank beim Start (documents 0028 bis 0031).
     PAPERLESS_ALLOWED_HOSTS setzt das Modul schon ausdrücklich (3.5 hat
     die Vorgabe geändert).
+  * Neue Linie Apache Tika 3.4 (Image havora-dms/tika:3.4). Tika 4 kann
+    Paperless 3.6 nicht (tika-client 1.x).
 
  -- Thorsten Spille <thorsten@spille-it.de>  Thu, 17 Dec 2026 15:02:32 +0100
 
