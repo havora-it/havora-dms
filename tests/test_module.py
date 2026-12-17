@@ -286,7 +286,7 @@ def test_quadlet_paperless():
     c, s = q["Container"], q["Service"]
     for rule in RULES:
         assert rule in text, rule
-    assert c["Image"] == "registry.havora-it.de/havora-dms/paperless:3.4"
+    assert c["Image"] == "registry.havora-it.de/havora-dms/paperless:3.6"
     assert c["ContainerName"] == "havora-dms-paperless"
     # Kein Port auf dem Host, nur der Unix-Socket für Caddy (ab 0.6.0, ADR 0037)
     assert re.findall(r"^PublishPort=(.*)$", text, re.M) == []

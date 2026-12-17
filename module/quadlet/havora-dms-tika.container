@@ -8,7 +8,7 @@ Description=Havora: Dokumentenarchiv – Texterkennung Office (Apache Tika)
 After=network-online.target
 
 [Container]
-Image=registry.havora-it.de/havora-dms/tika:3.3
+Image=registry.havora-it.de/havora-dms/tika:3.4
 ContainerName=havora-dms-tika
 Pod=havora-dms.pod
 ReadOnly=true
