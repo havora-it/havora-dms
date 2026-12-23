@@ -840,3 +840,7 @@ def test_sync_unit_start_limit():
     assert svc["Restart"] == "on-failure" and svc["RestartSec"] == "30s"
     assert svc["RestartSteps"] == "6" and svc["RestartMaxDelaySec"] == "15min"
     assert unit["Unit"]["StartLimitIntervalSec"] == "0" and "StartLimitBurst" not in unit["Unit"]
+
+def test_postinst_reloads_units():
+    """E2E id102: nach Update und apply galt noch die alte Unit (kein daemon-reload)."""
+    assert "systemctl --system daemon-reload" in (ROOT / "debian" / "havora-dms.postinst").read_text()
