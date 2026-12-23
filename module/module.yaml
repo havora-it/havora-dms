@@ -150,6 +150,12 @@ portal:
     host: dms
     icon: documents
     order: 50
+# Stufe für Neustarts (ADR 0058, havora-core >= 0.185.0): wann außerhalb des
+# Wartungsfensters neu gestartet werden darf.
+# Paperless-ngx: laufende Verarbeitung (Belegt-Prüfung folgt mit ADR 0058
+# Schritt 2); Tika und Gotenberg arbeiten ihr zu
+restart:
+  default: session
 files:
   # Einstellungen und Secrets (Datenbank, Valkey, SSO, SMTP) als Umgebung;
   # Podman liest sie nur beim Start

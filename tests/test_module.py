@@ -173,7 +173,7 @@ def test_debian_depends_shared_services():
     depends = re.search(r"^Depends:(.*(?:\n .*)*)", control, re.M).group(1)
     assert "havora-postgres (>= 0.4.0)" in depends and "havora-valkey (>= 0.1.0)" in depends
     # runtime_secrets (0.89.0), exposure (0.120.0), tier (0.138.0), directory (0.165.0), directory.refresh (0.167.0)
-    assert "havora-core (>= 0.167.0)" in depends
+    assert "havora-core (>= 0.185.0)" in depends
     assert "havora-identity (>= 0.55.0)" in depends     # legt die Gruppen aus directory an
     assert "havora-proxy (>= 0.24.0)" in depends   # havora-only-internal für /admin
     assert "havora-db" not in depends
