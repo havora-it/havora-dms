@@ -48,6 +48,8 @@ SOCKET = os.environ.get("HAVORA_DMS_SOCKET", "/run/havora-proxy/dms/paperless.so
 UNIT = "havora-dms-paperless.service"
 USER = "hv-dms"
 SYNC_MAX_AGE = 2 * 3600
+# Abgleich scheitert seit einer Stunde: CRIT
+SYNC_CRIT_AFTER = 3600
 SYNC_CONFIG = os.environ.get("HAVORA_DMS_SYNC_CONFIG", "/etc/havora/dms-sync.json")
 STUCK_AFTER = 30 * 60
 # Timer täglich mit bis zu 20 min Versatz; nach 26 h fehlt ein Lauf
@@ -141,8 +143,13 @@ def archive(state):
         problems.append("noch kein Abgleich (systemctl start havora-dms-sync.service)")
         worst = max(worst, WARN)
     elif not state.get("ok"):
-        problems.append(f"Abgleich gescheitert: {state.get('error', '?')} (journalctl -u havora-dms-sync.service)")
-        worst = max(worst, WARN)
+        # Wiederholung mit Rückzug ohne Startlimit (Unit nie failed): nach einer
+        # Stunde ohne Erfolg CRIT (Sperren aus dem AD greifen nicht mehr)
+        since = age(state.get("error_since") or state.get("time"))
+        last = (f", zuletzt erfolgreich {state['last_ok']}" if state.get("last_ok") else ", noch nie erfolgreich")
+        problems.append(f"Abgleich gescheitert: {state.get('error', '?')}{last} "
+                        "(journalctl -u havora-dms-sync.service)")
+        worst = max(worst, CRIT if since is not None and since >= SYNC_CRIT_AFTER else WARN)
     elif (age(state.get("time")) or 0) > SYNC_MAX_AGE:
         problems.append(f"letzter Abgleich {state.get('time')} (älter als 2 h, Timer havora-dms-sync.timer?)")
         worst = max(worst, WARN)
