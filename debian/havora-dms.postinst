@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+	# Geänderte Units des Pakets (Restart, StartLimit …) gleich gelten
+	# lassen: Die Units aktiviert havora apply (debian/rules: --no-enable
+	# --no-start), dh_installsystemd lädt dann nicht neu, und apply nur bei
+	# Unit-Dateien, die es selbst schreibt (E2E id102: nach Update und apply
+	# galt noch StartLimitIntervalSec=1h). daemon-reload stoppt keinen Dienst.
+	if [ -d /run/systemd/system ]; then
+		systemctl --system daemon-reload >/dev/null 2>&1 || true
+	fi
+fi
+
+#DEBHELPER#
+
+exit 0

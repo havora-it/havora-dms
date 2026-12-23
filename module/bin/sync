@@ -405,6 +405,25 @@ def sync(conf):
     return report
 
 
+def failed_state(now, error):
+    """Zustand nach einem gescheiterten Lauf: seit wann es scheitert (error_since) und der letzte
+    Erfolg (last_ok), damit havora status nach einer Stunde ohne Erfolg CRIT meldet."""
+    try:
+        before = read_json(STATE_DIR / "state.json") or {}
+    except (OSError, ValueError, safefs.SafeFsError):
+        before = {}
+    if not isinstance(before, dict):
+        before = {}
+    if before.get("ok"):
+        last_ok, since = before.get("time"), now
+    else:
+        last_ok, since = before.get("last_ok"), before.get("error_since") or now
+    state = {"time": now, "ok": False, "error": error, "error_since": since}
+    if last_ok:
+        state["last_ok"] = last_ok
+    return state
+
+
 def main(argv):
     path = CONFIG
     if len(argv) == 3 and argv[1] == "--config":
@@ -418,7 +437,7 @@ def main(argv):
     try:
         report = sync(conf)
     except (SyncError, OSError, subprocess.SubprocessError, KeyError) as e:
-        write_json(STATE_DIR / "state.json", {"time": now, "ok": False, "error": str(e)})
+        write_json(STATE_DIR / "state.json", failed_state(now, str(e)))
         print(f"havora-dms sync: {e}", file=sys.stderr)
         return 1
     write_json(STATE_DIR / "state.json", {"time": now, "ok": True, **report})

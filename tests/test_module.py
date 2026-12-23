@@ -504,6 +504,16 @@ def test_status_problems(tmp_path):
     assert lines[0].startswith('1 "Dokumentenarchiv"') and "noch kein Abgleich" in lines[0]
     write_state(tmp_path, time="2026-01-01T00:00:00+00:00", ok=False, error="AD nicht erreichbar")
     assert "Abgleich gescheitert: AD nicht erreichbar" in run_status(tmp_path, srv.server_address)[0]
+    # Scheitert seit weniger als einer Stunde: WARN, danach CRIT (Ticket identity#102)
+    t0 = 1767225600  # 2026-01-01T00:00:00+00:00
+    write_state(tmp_path, time="2026-01-01T00:30:00+00:00", ok=False, error="Paperless startet",
+                error_since="2026-01-01T00:00:00+00:00", last_ok="2025-12-31T23:45:00+00:00")
+    line = run_status(tmp_path, srv.server_address, now=t0 + 1800)[0]
+    assert line.startswith('1 "Dokumentenarchiv"') and "zuletzt erfolgreich 2025-12-31T23:45:00+00:00" in line
+    line = run_status(tmp_path, srv.server_address, now=t0 + 3600)[0]
+    assert line.startswith('2 "Dokumentenarchiv"') and "Paperless startet" in line
+    write_state(tmp_path, time="2026-01-01T00:30:00+00:00", ok=False, error="x")
+    assert "noch nie erfolgreich" in run_status(tmp_path, srv.server_address, now=t0 + 1800)[0]
     write_state(tmp_path, time="2026-01-01T00:00:00+00:00", ok=True)
     assert "älter als 2 h" in run_status(tmp_path, srv.server_address)[0]
     Login.body = b'<input name="password">' + Login.body
@@ -661,6 +671,25 @@ def test_sync_failure_state(fakes):
     assert done.returncode == 1 and "Einrichtung in Paperless gescheitert" in done.stderr
     state = json.loads((home.parent / "state/state.json").read_text())
     assert state["ok"] is False and "kaputt" in state["error"]
+    assert state["error_since"] == state["time"] and "last_ok" not in state
+
+
+def test_sync_failure_remembers_since_and_last_ok(fakes):
+    """Ticket identity#102: seit wann es scheitert und der letzte Erfolg (für CRIT nach einer Stunde)."""
+    env, conf, home, tmp = fakes
+    path = home.parent / "state/state.json"
+    assert run_sync(fakes).returncode == 0
+    ok_time = json.loads(path.read_text())["time"]
+    (tmp / "bin" / "exec").write_text("#!/bin/sh\necho kaputt >&2\nexit 1\n")
+    assert run_sync(fakes).returncode == 1
+    first = json.loads(path.read_text())
+    assert first["last_ok"] == ok_time and first["error_since"] == first["time"]
+    # Zweiter Fehlschlag: error_since bleibt
+    data = dict(first, error_since="2026-01-01T00:00:00+00:00")
+    path.write_text(json.dumps(data))
+    assert run_sync(fakes).returncode == 1
+    second = json.loads(path.read_text())
+    assert second["error_since"] == "2026-01-01T00:00:00+00:00" and second["last_ok"] == ok_time
 
 
 LDIF_USERS = """# record 1
@@ -803,12 +832,15 @@ def test_paperless_unix_socket():
 
 
 def test_sync_unit_start_limit():
-    """Wiederholungen mit Rückzug; die Startgrenze lässt Timer, apply und Starts von Hand Platz."""
+    """Wiederholungen mit Rückzug ohne Startlimit (Ticket identity#102, wie chat/cloud/mail): nie failed."""
     unit = configparser.ConfigParser(strict=False, interpolation=None)
     unit.optionxform = str
     unit.read_string((ROOT / "debian" / "havora-dms.havora-dms-sync.service").read_text())
     svc = unit["Service"]
-    assert svc["Restart"] == "on-failure" and svc["RestartSec"] == "1min"
-    assert svc["RestartSteps"] == "4" and svc["RestartMaxDelaySec"] == "15min"
-    # 1, 2, 4, 8, 15 min, dann alle 15 min (wie der Timer): unter der Grenze von 20 je Stunde
-    assert unit["Unit"]["StartLimitIntervalSec"] == "1h" and int(unit["Unit"]["StartLimitBurst"]) >= 20
+    assert svc["Restart"] == "on-failure" and svc["RestartSec"] == "30s"
+    assert svc["RestartSteps"] == "6" and svc["RestartMaxDelaySec"] == "15min"
+    assert unit["Unit"]["StartLimitIntervalSec"] == "0" and "StartLimitBurst" not in unit["Unit"]
+
+def test_postinst_reloads_units():
+    """E2E id102: nach Update und apply galt noch die alte Unit (kein daemon-reload)."""
+    assert "systemctl --system daemon-reload" in (ROOT / "debian" / "havora-dms.postinst").read_text()
