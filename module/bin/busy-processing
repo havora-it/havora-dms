@@ -1,0 +1,127 @@
+#!/usr/bin/python3 -I
+"""Belegt-Prüfung „processing“ (ADR 0058 Schritt 2): laufende Verarbeitung
+in Paperless-ngx (havora-dms-paperless, Tika, Gotenberg).
+
+havora-core ruft das Skript als root auf, vor einem Neustart der Container
+(module.yaml: busy, restart.units). Es fragt per podman exec im Container
+von Paperless die Celery-Worker nach ihren gerade ausgeführten Aufgaben
+(lib/busy_tasks.py, „celery inspect active“), also Aufgaben im Zustand
+STARTED: Texterkennung und Ablage neuer Dokumente (consume_file), Abruf des
+Belegpostfachs, Massenbearbeitung, Wartung. Wartende Aufgaben zählen nicht,
+sie bleiben im Broker und laufen nach dem Neustart.
+
+Warum nicht die Tabelle der Aufgaben (PaperlessTask, Status STARTED): Wird
+der Worker hart beendet (Neustart, OOM), bleibt der Eintrag für immer auf
+STARTED, und die Prüfung meldete dauerhaft „belegt“. Die Worker selbst
+wissen verlässlich, was gerade läuft, und die Abfrage braucht kein
+geladenes Django und keine Datenbank (gemessen ~1,5 s).
+
+Ausgabe: eine Zeile JSON {"busy": …, "reason": …, "count": …}, ohne
+Dateinamen. Exit 0 = frei (auch: Paperless läuft nicht), 1 = belegt,
+2 = Prüfung gescheitert (zählt bei havora-core als belegt).
+
+Umgebung: HAVORA_USER (Standard hv-dms).
+"""
+import json
+import os
+import pwd
+import subprocess
+import sys
+
+CONTAINER = "havora-dms-paperless"
+UNIT = f"{CONTAINER}.service"
+HELPER = "/havora/busy_tasks.py"
+TIMEOUT = 8
+
+
+class CheckError(Exception):
+    """Prüfung nicht verlässlich möglich (Exit 2)."""
+
+
+def parse_helper(stdout):
+    """Letzte JSON-Zeile von lib/busy_tasks.py als Liste der Aufgabennamen."""
+    lines = [line for line in stdout.splitlines() if line.strip()]
+    if not lines:
+        raise CheckError("keine Antwort aus dem Container")
+    try:
+        data = json.loads(lines[-1])
+    except ValueError as e:
+        raise CheckError("unerwartete Antwort aus dem Container") from e
+    if not isinstance(data, dict):
+        raise CheckError("unerwartete Antwort aus dem Container")
+    if data.get("error"):
+        raise CheckError(f"Abfrage der Worker: {str(data['error'])[:200]}")
+    if not data.get("workers"):
+        raise CheckError("kein Celery-Worker antwortet")
+    tasks = data.get("tasks")
+    if not isinstance(tasks, list):
+        raise CheckError("unerwartete Antwort aus dem Container")
+    return [str(t) for t in tasks]
+
+
+def short(name):
+    """documents.tasks.consume_file -> consume_file"""
+    return name.rsplit(".", 1)[-1] or "unbekannt"
+
+
+def evaluate(tasks):
+    """(Exit-Code, Ergebnis) aus den laufenden Aufgaben."""
+    count = len(tasks)
+    if count == 0:
+        return 0, {"busy": False, "reason": "keine laufende Verarbeitung", "count": 0}
+    names = ", ".join(sorted({short(t) for t in tasks}))
+    reason = f"1 laufende Aufgabe ({names})" if count == 1 else f"{count} laufende Aufgaben ({names})"
+    return 1, {"busy": True, "reason": reason, "count": count}
+
+
+def user_cmd(user, args):
+    uid = pwd.getpwnam(user).pw_uid
+    # Ohne den Session-Bus fällt Podman auf cgroupfs zurück, und exec
+    # scheitert an den Rechten der cgroup des Dienste-Managers
+    return ["runuser", "-u", user, "--", "env", f"XDG_RUNTIME_DIR=/run/user/{uid}",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", *args]
+
+
+def run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, cwd="/",
+                              stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise CheckError(f"{cmd[0]}: {e}") from e
+
+
+def unit_active(user):
+    result = run(["systemctl", "--user", "-M", f"{user}@", "is-active", UNIT])
+    state = result.stdout.strip()
+    if state == "active":
+        return True
+    if state in ("inactive", "failed", "activating", "deactivating", "reloading", "unknown"):
+        return False
+    raise CheckError(f"Zustand von {UNIT} unbekannt: {(result.stderr or state).strip()[:200]}")
+
+
+def check(user):
+    try:
+        pwd.getpwnam(user)
+    except KeyError:
+        return 0, {"busy": False, "reason": "läuft nicht (kein Dienstnutzer)", "count": 0}
+    if not unit_active(user):
+        return 0, {"busy": False, "reason": "läuft nicht", "count": 0}
+    result = run(user_cmd(user, ["podman", "exec", "-w", "/", CONTAINER, "python3", "-I", "-B", HELPER]))
+    if result.returncode != 0:
+        raise CheckError(f"podman exec: Exit {result.returncode}, {(result.stderr or '').strip()[-200:]}")
+    return evaluate(parse_helper(result.stdout))
+
+
+def main():
+    user = os.environ.get("HAVORA_USER") or "hv-dms"
+    try:
+        code, result = check(user)
+    except CheckError as e:
+        code, result = 2, {"busy": True, "reason": f"Prüfung gescheitert: {e}"}
+    print(json.dumps(result, ensure_ascii=False))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,3 +1,16 @@
+havora-dms (0.16.0) unstable; urgency=medium
+
+  * Belegt-Prüfung processing vor einem Neustart von Paperless, Tika und
+    Gotenberg (ADR 0058 Schritt 2, freehold-core#223): bin/busy-processing
+    fragt per podman exec die Celery-Worker nach den gerade ausgeführten
+    Aufgaben (lib/busy_tasks.py, celery inspect active; Status STARTED).
+    Nicht über die Tabelle der Aufgaben: Nach einem harten Ende des
+    Workers bliebe ein Eintrag dort für immer auf STARTED. Ausgabe nur mit
+    Anzahl und Art der Aufgaben, ohne Dateinamen.
+  * Ausgewertet ab havora-core 0.186.0; ältere Versionen übergehen busy.
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Thu, 24 Dec 2026 01:00:00 +0100
+
 havora-dms (0.15.0) unstable; urgency=medium
 
   * Stufe session (ADR 0058).
