@@ -1,3 +1,16 @@
+havora-dms (0.14.1) unstable; urgency=medium
+
+  * Abgleich (Ticket identity#102, wie chat, cloud und mail seit units0723):
+    havora-dms-sync.service wiederholt gescheiterte Läufe mit wachsendem
+    Abstand (30 s bis 15 min) ohne Startlimit statt 20 Starts je Stunde;
+    die Unit landet nie in failed (start-limit-hit), der Timer bleibt
+    nicht stehen.
+  * Zustand eines gescheiterten Abgleichs mit error_since und last_ok;
+    havora status (Dokumentenarchiv) meldet nach einer Stunde ohne Erfolg
+    CRIT statt WARN (Sperren aus dem AD greifen sonst nicht mehr).
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Wed, 23 Dec 2026 10:40:49 +0100
+
 havora-dms (0.14.0) unstable; urgency=medium
 
   * Neue Linie Paperless-ngx 3.6 (Image havora-dms/paperless:3.6, #84).
