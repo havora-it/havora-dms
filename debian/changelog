@@ -9,7 +9,16 @@ havora-dms (0.16.0) unstable; urgency=medium
     Anzahl und Art der Aufgaben, ohne Dateinamen.
   * Ausgewertet ab havora-core 0.186.0; ältere Versionen übergehen busy.
 
- -- Thorsten Spille <thorsten@spille-it.de>  Thu, 24 Dec 2026 01:00:00 +0100
+ -- Thorsten Spille <thorsten@spille-it.de>  Thu, 24 Dec 2026 10:30:00 +0100
+
+havora-dms (0.15.1) unstable; urgency=medium
+
+  * daemon-reload im postinst entfällt: Geänderte Units liest jetzt der
+    dpkg-Trigger von havora-host neu ein, havora apply holt Übriges per
+    NeedDaemonReload nach (freehold-core#225). Abhängigkeit havora-core
+    und havora-host (>= 0.185.1).
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Thu, 24 Dec 2026 10:00:00 +0100
 
 havora-dms (0.15.0) unstable; urgency=medium
 
