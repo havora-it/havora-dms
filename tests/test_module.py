@@ -172,8 +172,9 @@ def test_debian_depends_shared_services():
     control = (ROOT / "debian" / "control").read_text()
     depends = re.search(r"^Depends:(.*(?:\n .*)*)", control, re.M).group(1)
     assert "havora-postgres (>= 0.4.0)" in depends and "havora-valkey (>= 0.1.0)" in depends
-    # runtime_secrets (0.89.0), exposure (0.120.0), tier (0.138.0), directory (0.165.0), directory.refresh (0.167.0)
-    assert "havora-core (>= 0.185.0)" in depends
+    # runtime_secrets (0.89.0), exposure (0.120.0), tier (0.138.0), directory (0.165.0), directory.refresh (0.167.0),
+    # Units nach Updates neu einlesen (0.185.1, core#225)
+    assert "havora-core (>= 0.185.1)" in depends
     assert "havora-identity (>= 0.55.0)" in depends     # legt die Gruppen aus directory an
     assert "havora-proxy (>= 0.24.0)" in depends   # havora-only-internal für /admin
     assert "havora-db" not in depends
@@ -841,6 +842,13 @@ def test_sync_unit_start_limit():
     assert svc["RestartSteps"] == "6" and svc["RestartMaxDelaySec"] == "15min"
     assert unit["Unit"]["StartLimitIntervalSec"] == "0" and "StartLimitBurst" not in unit["Unit"]
 
-def test_postinst_reloads_units():
-    """E2E id102: nach Update und apply galt noch die alte Unit (kein daemon-reload)."""
-    assert "systemctl --system daemon-reload" in (ROOT / "debian" / "havora-dms.postinst").read_text()
+def test_units_reloaded_by_core():
+    """E2E id102, core#225: geänderte Units liest der dpkg-Trigger von havora-host (ab 0.185.1)
+    neu ein; der eigene daemon-reload im postinst entfällt."""
+    import re
+    control = (ROOT / "debian" / "control").read_text()
+    for package in ("havora-core", "havora-host"):
+        version = re.search(rf"{package} \(>= ([0-9.]+)\)", control).group(1)
+        assert tuple(map(int, version.split("."))) >= (0, 185, 1), package
+    postinst = ROOT / "debian" / "havora-dms.postinst"
+    assert not postinst.exists() or "daemon-reload" not in postinst.read_text()
