@@ -34,10 +34,10 @@ DEBIAN_FRONTEND=noninteractive apt-get install -qq -y ../havora-dms_*.deb >/dev/
 for f in module.yaml schema.json crowdsec/hub.txt quadlet/havora-dms.pod quadlet/havora-dms-paperless.container \
 	quadlet/havora-dms-tika.container quadlet/havora-dms-gotenberg.container templates/paperless.env.j2 \
 	templates/proxy.caddy.j2 templates/acquis.yaml.j2 templates/sync.json.j2 lib/paperless_setup.py \
-	lib/contracts_job.py lib/havora_contracts.py; do
+	lib/contracts_job.py lib/havora_contracts.py lib/busy_tasks.py; do
 	test -f "/usr/share/havora/modules/dms/$f"
 done
-for f in status sync branding contracts; do
+for f in status sync branding contracts busy-processing; do
 	test -x "/usr/share/havora/modules/dms/bin/$f"
 done
 test -f /usr/lib/systemd/system/havora-dms-sync.service

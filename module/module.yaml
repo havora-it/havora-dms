@@ -152,10 +152,26 @@ portal:
     order: 50
 # Stufe für Neustarts (ADR 0058, havora-core >= 0.185.0): wann außerhalb des
 # Wartungsfensters neu gestartet werden darf.
-# Paperless-ngx: laufende Verarbeitung (Belegt-Prüfung folgt mit ADR 0058
-# Schritt 2); Tika und Gotenberg arbeiten ihr zu
+# Paperless-ngx: laufende Verarbeitung; Tika und Gotenberg arbeiten ihr zu
+# (Umwandlung von Office-Dateien), deshalb hängen alle drei an derselben
+# Belegt-Prüfung. Der Pod (havora-dms.pod) steht nicht im Vertrag
+# (restart.units kennt nur Container)
 restart:
   default: session
+  units:
+    havora-dms-paperless: {class: session, busy: [processing]}
+    havora-dms-tika: {class: session, busy: [processing]}
+    havora-dms-gotenberg: {class: session, busy: [processing]}
+# Belegt-Prüfung (ADR 0058 Schritt 2, havora-core >= 0.186.0): Aufgaben, die
+# die Celery-Worker gerade ausführen (Status STARTED: Texterkennung und
+# Ablage, Abruf des Belegpostfachs, Massenbearbeitung), per podman exec
+# abgefragt (bin/busy-processing, lib/busy_tasks.py). Zugriffe auf die
+# Web-Oberfläche zählen nicht (ADR 0058, Stufen je Dienst)
+busy:
+  - id: processing
+    kind: work
+    command: [bin/busy-processing]
+    timeout: 10s
 files:
   # Einstellungen und Secrets (Datenbank, Valkey, SSO, SMTP) als Umgebung;
   # Podman liest sie nur beim Start

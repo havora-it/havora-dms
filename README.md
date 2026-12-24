@@ -8,6 +8,7 @@ Dokumentenarchiv von Havora Workspace auf Basis von [Paperless-ngx](https://gith
 - **Eingänge:** Eingangsordner `/srv/hv/dms/consume` und mit havora-mail das Belegpostfach `belege@<domain>` (Abruf per IMAP, Anhänge werden übernommen, die Mail bleibt im Postfach).
 - **Erreichbarkeit (ADR 0042, ab 0.7.0):** `dms.<domain>` als `exposure` `dms.web`, Klasse `optional`, Standard **intern** (WireGuard, internes Netz). Öffentlich mit `havora exposure set dms.web public` (zieht das SSO mit); intern ist Paperless nur im Büro bzw. über VPN erreichbar. `/admin` (Django) bleibt immer intern (`import havora-only-internal`, havora-proxy ≥ 0.24.0).
 - **Anmeldung nur per SSO** über Authelia (2FA Pflicht), nur für Mitglieder der AD-Gruppen `havora-dms-users` (Nutzer) und `havora-dms-admins` (Superuser). Konten entstehen bei der ersten Anmeldung.
+- **Neustarts (ADR 0058):** Stufe `session`. Vor einem Neustart von Paperless, Tika oder Gotenberg prüft `bin/busy-processing`, ob die Celery-Worker gerade eine Aufgabe ausführen (Texterkennung und Ablage, Abruf des Belegpostfachs, Massenbearbeitung; `celery inspect active` per `podman exec`, `lib/busy_tasks.py`). Ausgabe nur Anzahl und Art der Aufgaben, keine Dateinamen.
 
 Paperless-ngx läuft unverändert aus dem offiziellen Image (gespiegelt als `havora-dms/paperless`, freehold-images); der Hinweis „Paperless-ngx“ mit Version und Link bleibt in der Oberfläche sichtbar.
 
