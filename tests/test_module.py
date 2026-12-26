@@ -176,7 +176,7 @@ def test_debian_depends_shared_services():
     # Units nach Updates neu einlesen (0.185.1, core#225)
     assert "havora-core (>= 0.185.1)" in depends
     assert "havora-identity (>= 0.55.0)" in depends     # legt die Gruppen aus directory an
-    assert "havora-proxy (>= 0.24.0)" in depends   # havora-only-internal für /admin
+    assert "havora-proxy (>= 0.40.0)" in depends   # havora-only-admin für /admin (ADR 0056)
     assert "havora-db" not in depends
 
 
@@ -355,7 +355,7 @@ def test_proxy_admin_internal(visibility):
     # /admin immer intern, auch wenn der Dienst öffentlich ist (havora-proxy >= 0.24.0)
     assert "@dms_admin path /admin /admin/*" in text
     admin = text[text.index("handle @dms_admin {"):]
-    assert admin.index("import havora-only-internal") < admin.index("reverse_proxy")
+    assert admin.index("import havora-only-admin") < admin.index("reverse_proxy")
     assert "remote_ip" not in text
     assert text.count("reverse_proxy unix//run/havora-proxy/dms/paperless.sock") == 2
     assert "8010" not in text
