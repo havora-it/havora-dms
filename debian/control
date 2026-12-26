@@ -12,7 +12,7 @@ Rules-Requires-Root: no
 Package: havora-dms
 Architecture: all
 Depends: havora-core (>= 0.185.1), havora-identity (>= 0.55.0), havora-host (>= 0.185.1), havora-postgres (>= 0.4.0),
- havora-valkey (>= 0.1.0), havora-proxy (>= 0.24.0), podman, python3, ${misc:Depends}
+ havora-valkey (>= 0.1.0), havora-proxy (>= 0.40.0), podman, python3, ${misc:Depends}
 # Caddy hängt /run/havora-proxy (Socket von Paperless) erst ab 0.20.0 ein
 Breaks: havora-proxy (<< 0.20.0)
 Description: Havora Workspace – Dokumentenarchiv (Paperless-ngx)

@@ -2,8 +2,9 @@
 # Von havora verwaltet (Modul dms) – nicht von Hand ändern.
 # Dokumentenarchiv (Anmeldung über Authelia), Standard intern (exposure
 # dms.web, ADR 0042), öffentlich mit havora exposure set dms.web public. Die
-# Verwaltung von Django (/admin) bleibt immer intern: havora-only-internal
-# (havora-proxy >= 0.24.0) mit denselben Netzen wie havora-internal.
+# Verwaltung von Django (/admin) bleibt immer intern und nur für die
+# Verwaltung: havora-only-admin (havora-proxy >= 0.40.0, ADR 0056),
+# Mitarbeiter-Geräte über WireGuard bekommen 403.
 # Paperless lauscht nur auf dem Unix-Socket für Caddy (ab 0.6.0, ADR
 # 0037): Diese Regeln, CrowdSec und AppSec gelten für jeden Zugriff, auch
 # vom Server selbst.
@@ -53,7 +54,7 @@
 	}
 	@dms_admin path /admin /admin/*
 	handle @dms_admin {
-		import havora-only-internal
+		import havora-only-admin
 		reverse_proxy unix//run/havora-proxy/dms/paperless.sock
 	}
 	handle {

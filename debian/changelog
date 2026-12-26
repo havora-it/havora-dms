@@ -1,3 +1,12 @@
+havora-dms (0.17.0) unstable; urgency=medium
+
+  * /admin (Verwaltung von Django) nur für die Verwaltung (ADR 0056, freehold-core#213):
+    havora-only-admin statt havora-only-internal. Mitarbeiter-Geräte und
+    Gerätetunnel über WireGuard (Rollen user und device) erreichen die
+    Anwendung, aber nicht diesen Pfad. Braucht havora-proxy >= 0.40.0.
+
+ -- Thorsten Spille <thorsten@spille-it.de>  Sat, 26 Dec 2026 18:00:00 +0100
+
 havora-dms (0.16.0) unstable; urgency=medium
 
   * Belegt-Prüfung processing vor einem Neustart von Paperless, Tika und
