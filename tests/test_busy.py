@@ -40,6 +40,8 @@ def test_contract():
                              "timeout": "10s"}]
     assert META["restart"]["default"] == "session"
     containers = {q["file"].rsplit(".", 1)[0] for q in META["quadlets"] if q["file"].endswith(".container")}
+    # Pod (freehold-core#228): startet alle Container mit, gleiche Stufe und Prüfung
+    containers |= {q["file"][:-len(".pod")] + "-pod" for q in META["quadlets"] if q["file"].endswith(".pod")}
     assert META["restart"]["units"] == {u: {"class": "session", "busy": ["processing"]} for u in containers}
     assert SCRIPT.stat().st_mode & 0o111
 
