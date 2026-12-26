@@ -159,6 +159,8 @@ portal:
 restart:
   default: session
   units:
+    # Pod (havora-dms.pod, havora-core >= 0.196.0): startet alle Container mit
+    havora-dms-pod: {class: session, busy: [processing]}
     havora-dms-paperless: {class: session, busy: [processing]}
     havora-dms-tika: {class: session, busy: [processing]}
     havora-dms-gotenberg: {class: session, busy: [processing]}
